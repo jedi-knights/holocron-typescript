@@ -55,14 +55,15 @@ What's shipped today:
 - `client.subscribe` — async-iterator consumer loop with AbortSignal support and optional stop-at-high-water replay mode
 - `Writer` / `Reader` primitives: u8/u16/u32/i64, short/long strings, long opaque bytes
 - Idempotent producer (`idempotent: true` on `Client.connect` — broker-side dedup via per-partition sequence headers)
+- Producer linger (`lingerMs` on `Client.connect` — individual `publish` calls coalesce into a single `publishBatch` within the window)
 - Typed error hierarchy mapped from broker `Status` codes
-- Fixture-driven conformance test suite (72 passing tests)
+- Fixture-driven conformance test suite (76 passing tests)
 
 What's planned (tracking the [multi-model roadmap](https://github.com/jedi-knights/holocron/blob/main/docs/multimodel/roadmap.md)):
 
-- Producer linger window (coalesce `publish` → `publishBatch`)
 - LZ4 codec support on FetchResponse
 - Consumer groups with range-assignment rebalancing
+- Commit opcode (offset persistence for raw consumers)
 - Consumer groups with range-assignment rebalancing
 - TLS and mTLS transports
 - Isomorphic transport (WebSocket for browser targets)
