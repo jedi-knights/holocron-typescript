@@ -14,19 +14,25 @@ import { Client } from "../src/client.js";
 import { TopicExistsError, UnknownTopicError } from "../src/errors.js";
 import { DefaultPartitioner } from "../src/partitioner.js";
 import {
+  Codec,
   OpCode,
   Status,
+  type WireRecord,
   Writer,
   decodeCreateTopicRequest,
+  decodeFetchRequest,
   decodeFrame,
   decodeHandshakeRequest,
   decodeHighWaterRequest,
   decodeMetadataRequest,
+  decodeProduceBatchRequest,
   decodeProduceRequest,
+  encodeFetchResponse,
   encodeFrame,
   encodeHandshakeResponse,
   encodeHighWaterResponse,
   encodeMetadataResponse,
+  encodeProduceBatchResponse,
   encodeProduceResponse,
 } from "../src/wire.js";
 
@@ -36,6 +42,7 @@ class MockBroker {
   private readonly connections: net.Socket[] = [];
   private partitionCounts = new Map<string, number>();
   private highWaters = new Map<string, bigint>(); // key: "topic#partition"
+  private readonly log = new Map<string, WireRecord[]>(); // key: "topic#partition"
   private nextOffset = new Map<string, bigint>();
   private existingTopics = new Set<string>();
   /**
@@ -125,8 +132,48 @@ class MockBroker {
       const offset = this.nextOffset.get(key) ?? 0n;
       this.nextOffset.set(key, offset + 1n);
       this.highWaters.set(key, offset + 1n);
+      const stamped: WireRecord = { ...req.record, offset };
+      const partitionLog = this.log.get(key) ?? [];
+      partitionLog.push(stamped);
+      this.log.set(key, partitionLog);
       const body = new Uint8Array([Status.OK, ...encodeProduceResponse({ offset })]);
       sock.write(encodeFrame({ op: OpCode.Produce, body }));
+      return;
+    }
+    if (frame.op === OpCode.ProduceBatch) {
+      const req = decodeProduceBatchRequest(frame.body);
+      const key = `${req.topic}#${req.partition}`;
+      const baseOffset = this.nextOffset.get(key) ?? 0n;
+      const partitionLog = this.log.get(key) ?? [];
+      for (let i = 0; i < req.records.length; i++) {
+        const rec = req.records[i];
+        if (rec === undefined) {
+          continue;
+        }
+        partitionLog.push({ ...rec, offset: baseOffset + BigInt(i) });
+      }
+      this.log.set(key, partitionLog);
+      const after = baseOffset + BigInt(req.records.length);
+      this.nextOffset.set(key, after);
+      this.highWaters.set(key, after);
+      const body = new Uint8Array([
+        Status.OK,
+        ...encodeProduceBatchResponse({ baseOffset, count: req.records.length }),
+      ]);
+      sock.write(encodeFrame({ op: OpCode.ProduceBatch, body }));
+      return;
+    }
+    if (frame.op === OpCode.Fetch) {
+      const req = decodeFetchRequest(frame.body);
+      const key = `${req.topic}#${req.partition}`;
+      const partitionLog = this.log.get(key) ?? [];
+      const start = Number(req.fromOffset);
+      const slice = partitionLog.slice(start, start + req.maxRecords);
+      const body = new Uint8Array([
+        Status.OK,
+        ...encodeFetchResponse({ codec: Codec.None, records: slice }),
+      ]);
+      sock.write(encodeFrame({ op: OpCode.Fetch, body }));
       return;
     }
     if (frame.op === OpCode.Metadata) {
@@ -282,5 +329,69 @@ describe("Client", () => {
     });
     const r = await client.publish("events", { key: "whatever", value: "pinned" });
     expect(r.partition).toBe(3);
+  });
+
+  it("publishBatch lands records at consecutive offsets from baseOffset", async () => {
+    broker.setTopic("events", 2);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const r = await client.publishBatch(
+      "events",
+      [{ value: "one" }, { value: "two" }, { value: "three" }],
+      0,
+    );
+    expect(r.partition).toBe(0);
+    expect(r.baseOffset).toBe(0n);
+    expect(r.count).toBe(3);
+    // Next publish on the same partition lands at offset 3.
+    const next = await client.publish("events", { value: "four", partition: 0 });
+    expect(next.offset).toBe(3n);
+  });
+
+  it("publishBatch rejects an empty input array", async () => {
+    broker.setTopic("events", 1);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await expect(client.publishBatch("events", [], 0)).rejects.toThrow(/empty inputs/);
+  });
+
+  it("fetch returns records previously published on the same partition", async () => {
+    broker.setTopic("events", 1);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await client.publish("events", { partition: 0, key: "k1", value: "v1" });
+    await client.publish("events", { partition: 0, key: "k2", value: "v2" });
+    const result = await client.fetch("events", 0, { fromOffset: 0n, maxRecords: 10 });
+    expect(result.partition).toBe(0);
+    expect(result.codec).toBe(Codec.None);
+    expect(result.records).toHaveLength(2);
+    const r0 = result.records[0];
+    const r1 = result.records[1];
+    if (r0 === undefined || r1 === undefined) {
+      throw new Error("missing records");
+    }
+    expect(new TextDecoder().decode(r0.value)).toBe("v1");
+    expect(new TextDecoder().decode(r1.value)).toBe("v2");
+    expect(r0.offset).toBe(0n);
+    expect(r1.offset).toBe(1n);
+  });
+
+  it("fetch from fromOffset skips earlier records", async () => {
+    broker.setTopic("events", 1);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    for (let i = 0; i < 5; i++) {
+      await client.publish("events", { partition: 0, value: `v${i}` });
+    }
+    const result = await client.fetch("events", 0, { fromOffset: 3n, maxRecords: 10 });
+    expect(result.records).toHaveLength(2);
+    const first = result.records[0];
+    if (first === undefined) {
+      throw new Error("missing record");
+    }
+    expect(first.offset).toBe(3n);
+  });
+
+  it("fetch returns an empty record list at the tail", async () => {
+    broker.setTopic("events", 1);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const result = await client.fetch("events", 0, { fromOffset: 100n });
+    expect(result.records).toHaveLength(0);
   });
 });

@@ -29,7 +29,15 @@ export { DefaultPartitioner, fnv1a32 } from "./partitioner.js";
 export type { TcpTransportOptions, Transport } from "./transport.js";
 export { connectTcp, TcpTransport } from "./transport.js";
 
-export type { ClientOptions, PublishInput, PublishResult, TopicSpec } from "./client.js";
+export type {
+  ClientOptions,
+  FetchOptions,
+  FetchResult,
+  PublishBatchResult,
+  PublishInput,
+  PublishResult,
+  TopicSpec,
+} from "./client.js";
 export { Client } from "./client.js";
 
 export type {

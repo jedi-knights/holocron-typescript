@@ -15,15 +15,21 @@ import { DefaultPartitioner, type Partitioner } from "./partitioner.js";
 import type { Header, PartitionRef, Record } from "./record.js";
 import { type TcpTransportOptions, type Transport, connectTcp } from "./transport.js";
 import {
+  Codec,
   type CreateTopicRequest,
   type Frame,
   OpCode,
+  type WireRecord,
+  decodeFetchResponse,
   decodeHighWaterResponse,
   decodeMetadataResponse,
+  decodeProduceBatchResponse,
   decodeProduceResponse,
   encodeCreateTopicRequest,
+  encodeFetchRequest,
   encodeHighWaterRequest,
   encodeMetadataRequest,
+  encodeProduceBatchRequest,
   encodeProduceRequest,
   readStatus,
 } from "./wire.js";
@@ -81,6 +87,45 @@ export interface PublishResult extends PartitionRef {
 }
 
 /**
+ * Options for a bounded synchronous fetch. `fromOffset` is the
+ * only required field; the broker defaults every other knob.
+ */
+export interface FetchOptions {
+  readonly fromOffset: bigint;
+  /** Max records the broker will return in one response. Default 32. */
+  readonly maxRecords?: number;
+  /**
+   * How long the broker is allowed to wait for more records at the
+   * tail before replying. Default 500 ms — long enough to coalesce
+   * small bursts, short enough that a stalled consumer notices.
+   */
+  readonly maxWaitMs?: number;
+  /** Codec the client is willing to accept. Default: `None`. */
+  readonly acceptCodec?: Codec;
+}
+
+/**
+ * Successful fetch result — a batch of records sitting at
+ * consecutive offsets starting from the response's first record's
+ * offset. Empty `records` signals "nothing new within maxWaitMs"
+ * rather than an error.
+ */
+export interface FetchResult extends PartitionRef {
+  readonly codec: Codec;
+  readonly records: readonly WireRecord[];
+}
+
+/**
+ * Successful batched publish — all records in the batch land
+ * contiguously starting at `baseOffset`. Record i landed at
+ * `baseOffset + i`.
+ */
+export interface PublishBatchResult extends PartitionRef {
+  readonly baseOffset: bigint;
+  readonly count: number;
+}
+
+/**
  * High-level client over a Holocron broker. Not safe for shared
  * concurrent use across topic/partition boundaries that need
  * ordering — each `Client` owns one transport with strict
@@ -135,6 +180,69 @@ export class Client {
     const { rest } = readStatus(resp.body);
     const { offset } = decodeProduceResponse(rest);
     return { topic, partition, offset };
+  }
+
+  /**
+   * Append many records to a single partition in one round trip.
+   * All records land contiguously starting at the returned
+   * `baseOffset`; record i lands at `baseOffset + i`. If
+   * `partition` is omitted, the Partitioner picks one from the
+   * first record's key (keyed) or round-robin (keyless). A batch
+   * MUST target exactly one partition — mixed-partition batches
+   * are not supported by the wire v1 contract.
+   */
+  async publishBatch(
+    topic: string,
+    inputs: readonly PublishInput[],
+    partition?: number,
+  ): Promise<PublishBatchResult> {
+    if (inputs.length === 0) {
+      throw new Error("publishBatch: empty inputs");
+    }
+    const records: WireRecord[] = inputs.map((input) => ({
+      offset: 0n,
+      timestamp: toTimestamp(input.timestampMs),
+      key: toBytes(input.key),
+      value: toBytes(input.value),
+      headers: input.headers ?? [],
+    }));
+    let chosen = partition;
+    if (chosen === undefined) {
+      const firstKey = records[0]?.key ?? new Uint8Array(0);
+      chosen = await this.pickPartition(topic, firstKey);
+    }
+    const body = encodeProduceBatchRequest({
+      topic,
+      partition: chosen,
+      codec: Codec.None,
+      records,
+    });
+    const resp = await this.call({ op: OpCode.ProduceBatch, body });
+    const { rest } = readStatus(resp.body);
+    const { baseOffset, count } = decodeProduceBatchResponse(rest);
+    return { topic, partition: chosen, baseOffset, count };
+  }
+
+  /**
+   * Bounded synchronous read from one partition. Empty
+   * `result.records` means "nothing new within maxWaitMs" rather
+   * than an error — this is how the broker signals an idle tail.
+   * To consume a stream, call `fetch` in a loop, advancing
+   * `fromOffset` past the last record you processed.
+   */
+  async fetch(topic: string, partition: number, opts: FetchOptions): Promise<FetchResult> {
+    const body = encodeFetchRequest({
+      topic,
+      partition,
+      fromOffset: opts.fromOffset,
+      maxRecords: opts.maxRecords ?? 32,
+      maxWaitMs: opts.maxWaitMs ?? 500,
+      acceptCodec: opts.acceptCodec ?? Codec.None,
+    });
+    const resp = await this.call({ op: OpCode.Fetch, body });
+    const { rest } = readStatus(resp.body);
+    const { codec, records } = decodeFetchResponse(rest);
+    return { topic, partition, codec, records };
   }
 
   /**
