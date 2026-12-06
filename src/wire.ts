@@ -685,3 +685,51 @@ export function decodeHighWaterResponse(body: Uint8Array): HighWaterResponse {
   const r = new Reader(body);
   return { highWater: r.readInt64() };
 }
+
+// ----------------------------------------------------------------------------
+// CreateTopicRequest
+// ----------------------------------------------------------------------------
+
+/**
+ * Register a new topic with the broker.
+ *
+ * Body layout:
+ *   name(u32-string) | partitionCount(u32) | retentionMs(i64)
+ *   | segmentBytes(i64) | compacted(u8)
+ *
+ * `retentionMs = 0n` means use the broker's default retention;
+ * `segmentBytes = 0n` means use the broker's default segment size.
+ * `compacted = true` enables log compaction (per-key last-value
+ * semantics) — the mode used by the KV store.
+ *
+ * The response is a bare Status byte via the frame layer, so no
+ * dedicated CreateTopicResponse decoder is needed; use
+ * `readStatus` on the response body.
+ */
+export interface CreateTopicRequest {
+  readonly name: string;
+  readonly partitionCount: number;
+  readonly retentionMs: bigint;
+  readonly segmentBytes: bigint;
+  readonly compacted: boolean;
+}
+
+export function encodeCreateTopicRequest(req: CreateTopicRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.name);
+  w.writeUint32(req.partitionCount);
+  w.writeInt64(req.retentionMs);
+  w.writeInt64(req.segmentBytes);
+  w.writeUint8(req.compacted ? 1 : 0);
+  return w.toBytes();
+}
+
+export function decodeCreateTopicRequest(body: Uint8Array): CreateTopicRequest {
+  const r = new Reader(body);
+  const name = r.readLongString();
+  const partitionCount = r.readUint32();
+  const retentionMs = r.readInt64();
+  const segmentBytes = r.readInt64();
+  const compacted = r.readUint8() !== 0;
+  return { name, partitionCount, retentionMs, segmentBytes, compacted };
+}

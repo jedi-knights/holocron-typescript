@@ -18,6 +18,7 @@ import {
   type Codec,
   type CredentialKind,
   WIRE_VERSION,
+  decodeCreateTopicRequest,
   decodeFetchRequest,
   decodeHandshakeRequest,
   decodeHighWaterRequest,
@@ -26,6 +27,7 @@ import {
   decodeMetadataResponse,
   decodeProduceRequest,
   decodeProduceResponse,
+  encodeCreateTopicRequest,
   encodeFetchRequest,
   encodeHandshakeRequest,
   encodeHighWaterRequest,
@@ -262,6 +264,31 @@ describe("HighWaterResponse conformance", () => {
   it("round-trips through decode", () => {
     const decoded = decodeHighWaterResponse(wantBytes);
     expect(decoded.highWater).toBe(BigInt(fixture.struct.HighWater as number));
+  });
+});
+
+describe("CreateTopicRequest conformance", () => {
+  const fixture = requireFixture("CreateTopicRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeCreateTopicRequest({
+      name: fixture.struct.Name as string,
+      partitionCount: fixture.struct.PartitionCount as number,
+      retentionMs: BigInt(fixture.struct.RetentionMs as number),
+      segmentBytes: BigInt(fixture.struct.SegmentBytes as number),
+      compacted: fixture.struct.Compacted as boolean,
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeCreateTopicRequest(wantBytes);
+    expect(decoded.name).toBe(fixture.struct.Name);
+    expect(decoded.partitionCount).toBe(fixture.struct.PartitionCount);
+    expect(decoded.retentionMs).toBe(BigInt(fixture.struct.RetentionMs as number));
+    expect(decoded.segmentBytes).toBe(BigInt(fixture.struct.SegmentBytes as number));
+    expect(decoded.compacted).toBe(fixture.struct.Compacted);
   });
 });
 

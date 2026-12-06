@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 3 (CreateTopicRequest + Partitioner)
+
+- `encodeCreateTopicRequest` / `decodeCreateTopicRequest`: `name(u32-string) | partitionCount(u32) | retentionMs(i64) | segmentBytes(i64) | compacted(u8)`. Response is a bare Status byte via the frame layer; use `readStatus` on the response body.
+- `DefaultPartitioner` and `Partitioner` interface in `src/partitioner.ts`. FNV-1a 32-bit over the record key, matching Go's `hash/fnv` byte-for-byte so cross-language producers with the same key hit the same partition. Keyless records round-robin via an internal counter.
+- `fnv1a32` exported for callers that want the raw hash (composite keys, debugging). Uses `Math.imul` to preserve 32-bit multiply semantics.
+- `test/partitioner.test.ts` with the published FNV-1a reference vectors (`""` → `0x811c9dc5`, `"a"` → `0xe40c292c`, `"foobar"` → `0xbf9cf968`) plus consistency / round-robin / range sweeps.
+
 ### Added — slice 2 (read-side codec)
 
 - `FetchRequest` encode/decode: `topic(u32-string) | partition(u32) | fromOffset(i64) | maxRecords(u32) | maxWaitMs(u32) | acceptCodec(u8)`. `Codec` enum (`None` / `LZ4`) for the `acceptCodec` byte.
