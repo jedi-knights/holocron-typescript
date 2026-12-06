@@ -23,15 +23,29 @@ export {
 export type { Header, PartitionRef, Record } from "./record.js";
 export { makeRecord } from "./record.js";
 
-export type { Frame, HandshakeRequest, HandshakeResponse } from "./wire.js";
+export type {
+  Frame,
+  HandshakeRequest,
+  HandshakeResponse,
+  ProduceRequest,
+  ProduceResponse,
+  WireHeader,
+  WireRecord,
+} from "./wire.js";
 export {
   CredentialKind,
   decodeFrame,
   decodeHandshakeRequest,
   decodeHandshakeResponse,
+  decodeProduceRequest,
+  decodeProduceResponse,
+  decodeWireRecord,
   encodeFrame,
   encodeHandshakeRequest,
   encodeHandshakeResponse,
+  encodeProduceRequest,
+  encodeProduceResponse,
+  encodeWireRecord,
   MAX_FRAME_BYTES,
   OpCode,
   readStatus,

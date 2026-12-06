@@ -37,26 +37,26 @@ For an introduction to brokers, topics, and consumer groups, see [What is event-
 
 ## Features
 
-What's shipped today (scaffold):
+What's shipped today:
 
-- `HandshakeRequest` / `HandshakeResponse` encode/decode — byte-for-byte compatible with the Go `proto` package, pinned to the shared fixture file
-- Typed error hierarchy mapped from broker `Status` codes
 - `encodeFrame` / `decodeFrame` for the wire v1 framing (`opcode | u32-be body-length | body`)
-- Writer / Reader primitives for subsequent opcode encoders
+- `HandshakeRequest` / `HandshakeResponse` encode/decode — byte-for-byte compatible with the Go `proto` package, pinned to the shared fixture file
+- `ProduceRequest` / `ProduceResponse` + `WireRecord` + `WireHeader` encode/decode — fixture-pinned
+- `Writer` / `Reader` primitives: u8/u16/u32/i64, short/long strings, long opaque bytes
+- Typed error hierarchy mapped from broker `Status` codes
 - Fixture-driven conformance test suite
 
 What's planned (tracking the [multi-model roadmap](https://github.com/jedi-knights/holocron/blob/main/docs/multimodel/roadmap.md)):
 
+- `FetchRequest` / `FetchResponse` encode/decode
 - `Client.connect` / `publish` / `fetch` / `subscribe` / `highWater` / `createTopic` over TCP
 - `Producer.send` with per-record and batched variants
 - Default FNV-1a 32-bit partitioner (Go-compatible)
 - Consumer with per-partition offset tracking and rewind
 - Consumer groups with range-assignment rebalancing
 - TLS and mTLS transports
-- Isomorphic transport (WebSocket for browser targets, once the
-  broker's WS listener lands)
-- `holocron/mqtt` submodule for MQTT 5.0 via the broker's MQTT
-  wire adapter
+- Isomorphic transport (WebSocket for browser targets)
+- `holocron/mqtt` submodule for MQTT 5.0 via the broker's MQTT wire adapter
 
 ## Requirements
 

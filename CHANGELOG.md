@@ -6,7 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
-### Added
+### Added — slice 1 (ProduceRequest + ProduceResponse)
+
+- `WireRecord` / `WireHeader` types + `encodeWireRecord` / `decodeWireRecord` for the wire v1 record layout: `offset i64 | timestamp i64 | key u32-bytes | value u32-bytes | header-count u32 | repeated [u32-string key, u32-bytes value]`.
+- `encodeProduceRequest` / `decodeProduceRequest`: `topic(u32-string) | partition(u32) | record`.
+- `encodeProduceResponse` / `decodeProduceResponse`: `offset(i64)`.
+- `Writer.writeLongString` / `Reader.readLongString`: u32-length-prefixed UTF-8 helpers for holocron-style identifiers (topics, groups) that may exceed the 0xFFFF ceiling of the u16 short-string encoding.
+- Fixture-pinned conformance tests for `ProduceRequest` + `ProduceResponse` in `test/wire.test.ts`.
+
+### Added — slice 0 (initial scaffold)
 
 - Project scaffold: `package.json` (ESM only, Node 20+), strict `tsconfig.json`, biome lint+format config.
 - Wire v1 primitives in `src/wire.ts`:
