@@ -126,6 +126,33 @@ export interface PublishBatchResult extends PartitionRef {
 }
 
 /**
+ * Options for `Client.subscribe` — a long-running consumer loop
+ * built on top of `fetch`. Yields each record as it becomes
+ * available; stops when the `signal` aborts or when
+ * `stopAtHighWater` is set and the broker reports an empty tail.
+ */
+export interface SubscribeOptions {
+  readonly fromOffset: bigint;
+  /** Records per inner fetch call. Default 32. */
+  readonly batchSize?: number;
+  /** Long-poll wait budget per fetch. Default 1000 ms. */
+  readonly maxWaitMs?: number;
+  /**
+   * Stop the iterator when the broker returns an empty batch
+   * (i.e. caught up to the high-water mark). Default `false` —
+   * the iterator keeps long-polling until the signal aborts.
+   */
+  readonly stopAtHighWater?: boolean;
+  /**
+   * Abort the loop cleanly. The iterator's next `.next()` call
+   * resolves with `{ done: true }` after the in-flight fetch
+   * returns. When omitted, the loop runs until the broker
+   * returns an error or the caller `break`s / `return`s.
+   */
+  readonly signal?: AbortSignal;
+}
+
+/**
  * High-level client over a Holocron broker. Not safe for shared
  * concurrent use across topic/partition boundaries that need
  * ordering — each `Client` owns one transport with strict
@@ -221,6 +248,61 @@ export class Client {
     const { rest } = readStatus(resp.body);
     const { baseOffset, count } = decodeProduceBatchResponse(rest);
     return { topic, partition: chosen, baseOffset, count };
+  }
+
+  /**
+   * Long-running consumer loop over a single partition. Yields
+   * each record in order; advances the internal position past
+   * every record it emits so a caller that `break`s mid-loop can
+   * resume from the next offset by passing their last-seen
+   * offset + 1 to a fresh `subscribe` call.
+   *
+   * Call shape:
+   *
+   *     for await (const rec of client.subscribe("events", 0, {
+   *       fromOffset: 0n,
+   *     })) {
+   *       handle(rec);
+   *     }
+   *
+   * The iterator ignores empty fetch responses (idle tail) and
+   * keeps long-polling until either (a) the AbortSignal fires,
+   * (b) `stopAtHighWater: true` is set and the broker returns
+   * zero records, or (c) the caller `break`s / `return`s.
+   * Errors from the broker (typed `HolocronError` subclasses)
+   * propagate out of `for await` as thrown exceptions.
+   */
+  async *subscribe(
+    topic: string,
+    partition: number,
+    opts: SubscribeOptions,
+  ): AsyncIterableIterator<WireRecord> {
+    const batchSize = opts.batchSize ?? 32;
+    const maxWaitMs = opts.maxWaitMs ?? 1000;
+    let position = opts.fromOffset;
+    while (true) {
+      if (isAborted(opts.signal)) {
+        return;
+      }
+      const result = await this.fetch(topic, partition, {
+        fromOffset: position,
+        maxRecords: batchSize,
+        maxWaitMs,
+      });
+      if (result.records.length === 0) {
+        if (opts.stopAtHighWater === true) {
+          return;
+        }
+        continue; // long-poll idle tail
+      }
+      for (const rec of result.records) {
+        if (opts.signal?.aborted === true) {
+          return;
+        }
+        yield rec;
+        position = rec.offset + 1n;
+      }
+    }
   }
 
   /**
@@ -334,6 +416,17 @@ function toTimestamp(v: bigint | number | null | undefined): bigint {
     return 0n; // broker will stamp its own
   }
   return BigInt(v);
+}
+
+/**
+ * Checked abort read — separate from the inline `signal.aborted`
+ * so TypeScript doesn't narrow the field to `false | undefined`
+ * after the first check in the same scope. A fresh function call
+ * re-reads the field, which is what the semantics of AbortSignal
+ * require anyway (it can flip asynchronously during `await`s).
+ */
+function isAborted(signal: AbortSignal | undefined): boolean {
+  return signal?.aborted ?? false;
 }
 
 // Re-export Record for callers that want the strict shape.

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 8 (Client.subscribe async-iterator)
+
+- `client.subscribe(topic, partition, { fromOffset, batchSize?, maxWaitMs?, stopAtHighWater?, signal? })` returns an `AsyncIterableIterator<WireRecord>` that yields records in offset order.
+- Idle-tail fetches (empty record batches) are long-polled silently; set `stopAtHighWater: true` to turn the iterator into a one-shot replay that terminates when caught up.
+- `AbortSignal` support — aborting mid-iteration resolves the next `.next()` with `{ done: true }` cleanly. Caller `break` / `return` works out of the box via the generator-protocol contract.
+- Tests cover: full replay stops at high-water, `AbortSignal` honoured between records.
+
 ### Added — slice 7 (Client.fetch + Client.publishBatch)
 
 - `client.fetch(topic, partition, { fromOffset, maxRecords?, maxWaitMs?, acceptCodec? })` → `{ topic, partition, codec, records }`. Empty `records` signals "nothing new within `maxWaitMs`" (the broker's idle-tail convention), not an error — callers loop against the result.

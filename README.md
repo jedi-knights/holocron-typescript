@@ -51,17 +51,18 @@ What's shipped today:
 - `ProduceBatchRequest` / `ProduceBatchResponse` encode/decode
 - `crc32c` (Castagnoli, Go-compatible)
 - `connectTcp` / `TcpTransport` — Node TCP transport with handshake, frame reassembly, and per-connection request serialisation
-- `Client` — user-facing SDK: `connect` / `publish` / `publishBatch` / `fetch` / `metadata` / `highWater` / `createTopic` / `close` with sensible defaults
+- `Client` — user-facing SDK: `connect` / `publish` / `publishBatch` / `fetch` / `subscribe` / `metadata` / `highWater` / `createTopic` / `close` with sensible defaults
+- `client.subscribe` — async-iterator consumer loop with AbortSignal support and optional stop-at-high-water replay mode
 - `Writer` / `Reader` primitives: u8/u16/u32/i64, short/long strings, long opaque bytes
 - Typed error hierarchy mapped from broker `Status` codes
-- Fixture-driven conformance test suite (58 passing tests)
+- Fixture-driven conformance test suite (60 passing tests)
 
 What's planned (tracking the [multi-model roadmap](https://github.com/jedi-knights/holocron/blob/main/docs/multimodel/roadmap.md)):
 
-- `client.subscribe` — high-level consumer loop over `fetch`
 - Producer linger window (coalesce `publish` → `publishBatch`)
 - LZ4 codec support on FetchResponse
 - Consumer groups with range-assignment rebalancing
+- TLS / mTLS transport options
 - Consumer groups with range-assignment rebalancing
 - TLS and mTLS transports
 - Isomorphic transport (WebSocket for browser targets)
@@ -121,21 +122,15 @@ const batch = await client.publishBatch("events", [
 ]);
 console.log(`batch at partition ${batch.partition}, baseOffset ${batch.baseOffset}`);
 
-// Consume. Empty records array means "nothing new within maxWaitMs".
-let position = 0n;
-for (;;) {
-  const result = await client.fetch("events", batch.partition, {
-    fromOffset: position,
-    maxRecords: 32,
-    maxWaitMs: 500,
-  });
-  if (result.records.length === 0) {
-    break; // end of history under our wait budget
-  }
-  for (const rec of result.records) {
-    console.log(`@${rec.offset}: ${new TextDecoder().decode(rec.value)}`);
-    position = rec.offset + 1n;
-  }
+// Consume — async-iterator loop, one record at a time. Set
+// stopAtHighWater:true for a bounded replay (stops when caught up);
+// omit it to long-poll indefinitely. An AbortSignal can break the
+// loop cleanly from outside.
+for await (const rec of client.subscribe("events", batch.partition, {
+  fromOffset: 0n,
+  stopAtHighWater: true,
+})) {
+  console.log(`@${rec.offset}: ${new TextDecoder().decode(rec.value)}`);
 }
 
 await client.close();

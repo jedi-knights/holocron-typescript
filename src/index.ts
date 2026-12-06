@@ -36,6 +36,7 @@ export type {
   PublishBatchResult,
   PublishInput,
   PublishResult,
+  SubscribeOptions,
   TopicSpec,
 } from "./client.js";
 export { Client } from "./client.js";

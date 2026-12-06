@@ -394,4 +394,44 @@ describe("Client", () => {
     const result = await client.fetch("events", 0, { fromOffset: 100n });
     expect(result.records).toHaveLength(0);
   });
+
+  it("subscribe yields records then stops at the high-water mark", async () => {
+    broker.setTopic("events", 1);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await client.publish("events", { partition: 0, value: "a" });
+    await client.publish("events", { partition: 0, value: "b" });
+    await client.publish("events", { partition: 0, value: "c" });
+
+    const got: string[] = [];
+    for await (const rec of client.subscribe("events", 0, {
+      fromOffset: 0n,
+      stopAtHighWater: true,
+    })) {
+      got.push(new TextDecoder().decode(rec.value));
+    }
+    expect(got).toEqual(["a", "b", "c"]);
+  });
+
+  it("subscribe honors AbortSignal between records", async () => {
+    broker.setTopic("events", 1);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    for (let i = 0; i < 5; i++) {
+      await client.publish("events", { partition: 0, value: `v${i}` });
+    }
+    const ac = new AbortController();
+    const seen: bigint[] = [];
+    for await (const rec of client.subscribe("events", 0, {
+      fromOffset: 0n,
+      signal: ac.signal,
+      stopAtHighWater: true,
+    })) {
+      seen.push(rec.offset);
+      if (seen.length === 2) {
+        ac.abort();
+      }
+    }
+    // We aborted immediately after the second record so the loop
+    // stops without yielding the remaining three.
+    expect(seen).toEqual([0n, 1n]);
+  });
 });
