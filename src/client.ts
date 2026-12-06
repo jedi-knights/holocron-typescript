@@ -13,7 +13,7 @@
 
 import { DefaultPartitioner, type Partitioner } from "./partitioner.js";
 import type { Header, PartitionRef, Record } from "./record.js";
-import { type TcpTransportOptions, type Transport, connectTcp } from "./transport.js";
+import { type TlsTransportOptions, type Transport, connectTcp, connectTls } from "./transport.js";
 import {
   Codec,
   type CreateTopicRequest,
@@ -38,9 +38,11 @@ import {
  * Options for `Client.connect`. Everything a caller needs to dial
  * a broker and start publishing. `partitioner` defaults to
  * `DefaultPartitioner` (FNV-1a 32-bit over the record key, Go-
- * compatible).
+ * compatible). Supply a `tls` field to dial a broker's TLS
+ * listener instead of plain TCP — the entire bytestream is
+ * wrapped and the wire format inside the TLS tunnel is unchanged.
  */
-export interface ClientOptions extends TcpTransportOptions {
+export interface ClientOptions extends TlsTransportOptions {
   readonly partitioner?: Partitioner;
 }
 
@@ -172,9 +174,13 @@ export class Client {
    * Dial a broker and return a ready `Client`. Runs the handshake
    * before returning; rejects (and closes the socket) on handshake
    * failure or connect timeout.
+   *
+   * Transport selection:
+   * - `tls` present → `connectTls` (secure channel, `tls.connect`)
+   * - `tls` absent → `connectTcp` (plain TCP)
    */
   static async connect(opts: ClientOptions): Promise<Client> {
-    const transport = await connectTcp(opts);
+    const transport = opts.tls !== undefined ? await connectTls(opts) : await connectTcp(opts);
     return new Client(transport, opts.partitioner ?? new DefaultPartitioner());
   }
 

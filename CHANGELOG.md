@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 9 (TLS transport)
+
+- `connectTls({ host, port, tls, credential?, connectTimeoutMs? })` — new transport factory wrapping `tls.connect`. Mirrors `connectTcp` otherwise: the handshake + frame layer are identical inside the TLS tunnel.
+- `TlsTransportOptions` extends `TcpTransportOptions` with a `tls` field carrying standard Node `tls.ConnectionOptions` (`ca`, `cert`, `key`, `rejectUnauthorized`, `servername`, …).
+- `Client.connect` auto-selects the transport — `tls` present → `connectTls`, else `connectTcp`. Callers can switch plain ↔ TLS by adding the field.
+- Self-signed test fixtures at `test/fixtures/tls/{cert,key}.pem` (P-256, SAN for `localhost`/127.0.0.1/::1, 10-year validity).
+- Integration test: real `tls.createServer` in-process + `connectTls` round-trip. Also verifies default hostname-verification rejects the self-signed cert when no CA is pinned.
+
 ### Added — slice 8 (Client.subscribe async-iterator)
 
 - `client.subscribe(topic, partition, { fromOffset, batchSize?, maxWaitMs?, stopAtHighWater?, signal? })` returns an `AsyncIterableIterator<WireRecord>` that yields records in offset order.
