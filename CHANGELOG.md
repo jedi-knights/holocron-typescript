@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 2 (read-side codec)
+
+- `FetchRequest` encode/decode: `topic(u32-string) | partition(u32) | fromOffset(i64) | maxRecords(u32) | maxWaitMs(u32) | acceptCodec(u8)`. `Codec` enum (`None` / `LZ4`) for the `acceptCodec` byte.
+- `MetadataRequest` / `MetadataResponse` encode/decode for topic partition-count lookups.
+- `HighWaterRequest` / `HighWaterResponse` encode/decode for per-partition high-water offset queries (consumer lag computation).
+- Fixture-pinned conformance tests for every new opcode. `FetchResponse` is deferred until a fixture is available in the main repo.
+
 ### Added — slice 1 (ProduceRequest + ProduceResponse)
 
 - `WireRecord` / `WireHeader` types + `encodeWireRecord` / `decodeWireRecord` for the wire v1 record layout: `offset i64 | timestamp i64 | key u32-bytes | value u32-bytes | header-count u32 | repeated [u32-string key, u32-bytes value]`.

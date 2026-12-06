@@ -42,13 +42,16 @@ What's shipped today:
 - `encodeFrame` / `decodeFrame` for the wire v1 framing (`opcode | u32-be body-length | body`)
 - `HandshakeRequest` / `HandshakeResponse` encode/decode — byte-for-byte compatible with the Go `proto` package, pinned to the shared fixture file
 - `ProduceRequest` / `ProduceResponse` + `WireRecord` + `WireHeader` encode/decode — fixture-pinned
+- `FetchRequest` encode/decode with `Codec` enum for the accept-codec negotiation
+- `MetadataRequest` / `MetadataResponse` for partition-count lookups
+- `HighWaterRequest` / `HighWaterResponse` for per-partition lag queries
 - `Writer` / `Reader` primitives: u8/u16/u32/i64, short/long strings, long opaque bytes
 - Typed error hierarchy mapped from broker `Status` codes
-- Fixture-driven conformance test suite
+- Fixture-driven conformance test suite (18 passing tests)
 
 What's planned (tracking the [multi-model roadmap](https://github.com/jedi-knights/holocron/blob/main/docs/multimodel/roadmap.md)):
 
-- `FetchRequest` / `FetchResponse` encode/decode
+- `FetchResponse` encode/decode (deferred until a fixture is available in the main repo)
 - `Client.connect` / `publish` / `fetch` / `subscribe` / `highWater` / `createTopic` over TCP
 - `Producer.send` with per-record and batched variants
 - Default FNV-1a 32-bit partitioner (Go-compatible)
