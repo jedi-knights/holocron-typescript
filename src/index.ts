@@ -23,7 +23,11 @@ export {
 export type { Header, PartitionRef, Record } from "./record.js";
 export { makeRecord } from "./record.js";
 
+export type { Partitioner } from "./partitioner.js";
+export { DefaultPartitioner, fnv1a32 } from "./partitioner.js";
+
 export type {
+  CreateTopicRequest,
   FetchRequest,
   Frame,
   HandshakeRequest,
@@ -40,6 +44,7 @@ export type {
 export {
   Codec,
   CredentialKind,
+  decodeCreateTopicRequest,
   decodeFetchRequest,
   decodeFrame,
   decodeHandshakeRequest,
@@ -51,6 +56,7 @@ export {
   decodeProduceRequest,
   decodeProduceResponse,
   decodeWireRecord,
+  encodeCreateTopicRequest,
   encodeFetchRequest,
   encodeFrame,
   encodeHandshakeRequest,
