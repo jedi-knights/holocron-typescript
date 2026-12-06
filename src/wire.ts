@@ -22,6 +22,7 @@
  * byte-for-byte.
  */
 
+import { crc32c } from "./crc32c.js";
 import {
   ForbiddenError,
   type HolocronError,
@@ -732,4 +733,171 @@ export function decodeCreateTopicRequest(body: Uint8Array): CreateTopicRequest {
   const segmentBytes = r.readInt64();
   const compacted = r.readUint8() !== 0;
   return { name, partitionCount, retentionMs, segmentBytes, compacted };
+}
+
+// ----------------------------------------------------------------------------
+// Framed records (used inside FetchResponse)
+// ----------------------------------------------------------------------------
+
+/**
+ * Framed-record envelope — the on-disk + fetch-response format:
+ *
+ *     u32 body_length | body_bytes | u32 crc32c
+ *
+ * `body_bytes` is an inline WireRecord. `crc32c` covers only the
+ * body, computed via Castagnoli (matches the Go broker's
+ * `encodeFramedRecord` byte-for-byte, so SDK-written frames land
+ * on the broker's disk unchanged).
+ *
+ * ProduceBatchRequest uses the simpler inline record encoding
+ * (no framing, no CRC) — framing only appears on the response /
+ * on-disk side.
+ */
+export function encodeFramedRecord(w: Writer, r: WireRecord): void {
+  const bodyWriter = new Writer();
+  encodeWireRecord(bodyWriter, r);
+  const body = bodyWriter.toBytes();
+  w.writeUint32(body.length);
+  w.writeBytes(body);
+  w.writeUint32(crc32c(body));
+}
+
+export function decodeFramedRecord(r: Reader): WireRecord {
+  const bodyLen = r.readUint32();
+  const body = r.readBytes(bodyLen);
+  const haveCRC = r.readUint32();
+  const wantCRC = crc32c(body);
+  if (haveCRC !== wantCRC) {
+    throw new ProtocolError(
+      `framed record CRC mismatch: got 0x${haveCRC.toString(16)}, want 0x${wantCRC.toString(16)}`,
+    );
+  }
+  // Decode the body as an inline WireRecord. Copy the slice so the
+  // caller doesn't hold a view into our Reader's buffer.
+  return decodeWireRecord(new Reader(body.slice()));
+}
+
+// ----------------------------------------------------------------------------
+// FetchResponse
+// ----------------------------------------------------------------------------
+
+/**
+ * Long-poll fetch result. `codec` signals how the records were
+ * serialised on the wire — `None` is inline framed records;
+ * `LZ4` wraps the same `count(u32) | framed records…` payload in
+ * a 4-byte uncompressed-length prefix + LZ4 block. This SDK
+ * decodes `None` only today; LZ4 support lands when a decoder
+ * dependency is added.
+ */
+export interface FetchResponse {
+  readonly codec: Codec;
+  readonly records: readonly WireRecord[];
+}
+
+export function encodeFetchResponse(resp: FetchResponse): Uint8Array {
+  if (resp.codec !== Codec.None) {
+    throw new ProtocolError(
+      `FetchResponse encoder only supports codec=None, got 0x${resp.codec.toString(16)}`,
+    );
+  }
+  const w = new Writer();
+  w.writeUint8(Codec.None);
+  w.writeUint32(resp.records.length);
+  for (const rec of resp.records) {
+    encodeFramedRecord(w, rec);
+  }
+  return w.toBytes();
+}
+
+export function decodeFetchResponse(body: Uint8Array): FetchResponse {
+  const r = new Reader(body);
+  const codec = r.readUint8() as Codec;
+  if (codec !== Codec.None) {
+    throw new ProtocolError(
+      `FetchResponse decoder only supports codec=None (got 0x${codec.toString(16)}) — LZ4 support is deferred`,
+    );
+  }
+  const count = r.readUint32();
+  const records: WireRecord[] = [];
+  for (let i = 0; i < count; i++) {
+    records.push(decodeFramedRecord(r));
+  }
+  return { codec, records };
+}
+
+// ----------------------------------------------------------------------------
+// ProduceBatchRequest / ProduceBatchResponse
+// ----------------------------------------------------------------------------
+
+/**
+ * Append many records in one round trip. Records are encoded
+ * inline (no framing, no CRC); this differs from FetchResponse,
+ * where the on-disk framing bubbles up to the client. `codec`
+ * is reserved for compressed batches — only `None` is supported
+ * on the TS side today.
+ */
+export interface ProduceBatchRequest {
+  readonly topic: string;
+  readonly partition: number;
+  readonly codec: Codec;
+  readonly records: readonly WireRecord[];
+}
+
+export function encodeProduceBatchRequest(req: ProduceBatchRequest): Uint8Array {
+  if (req.codec !== Codec.None) {
+    throw new ProtocolError(
+      `ProduceBatchRequest encoder only supports codec=None, got 0x${req.codec.toString(16)}`,
+    );
+  }
+  const w = new Writer();
+  w.writeLongString(req.topic);
+  w.writeUint32(req.partition);
+  w.writeUint8(req.codec);
+  w.writeUint32(req.records.length);
+  for (const rec of req.records) {
+    encodeWireRecord(w, rec);
+  }
+  return w.toBytes();
+}
+
+export function decodeProduceBatchRequest(body: Uint8Array): ProduceBatchRequest {
+  const r = new Reader(body);
+  const topic = r.readLongString();
+  const partition = r.readUint32();
+  const codec = r.readUint8() as Codec;
+  if (codec !== Codec.None) {
+    throw new ProtocolError(
+      `ProduceBatchRequest decoder only supports codec=None (got 0x${codec.toString(16)})`,
+    );
+  }
+  const count = r.readUint32();
+  const records: WireRecord[] = [];
+  for (let i = 0; i < count; i++) {
+    records.push(decodeWireRecord(r));
+  }
+  return { topic, partition, codec, records };
+}
+
+/**
+ * Broker acknowledgement of a ProduceBatchRequest. The batch lands
+ * contiguously at `baseOffset`; each record's authoritative offset
+ * is `baseOffset + i` for i in [0, count).
+ */
+export interface ProduceBatchResponse {
+  readonly baseOffset: bigint;
+  readonly count: number;
+}
+
+export function encodeProduceBatchResponse(resp: ProduceBatchResponse): Uint8Array {
+  const w = new Writer();
+  w.writeInt64(resp.baseOffset);
+  w.writeUint32(resp.count);
+  return w.toBytes();
+}
+
+export function decodeProduceBatchResponse(body: Uint8Array): ProduceBatchResponse {
+  const r = new Reader(body);
+  const baseOffset = r.readInt64();
+  const count = r.readUint32();
+  return { baseOffset, count };
 }

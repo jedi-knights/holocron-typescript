@@ -47,17 +47,20 @@ What's shipped today:
 - `HighWaterRequest` / `HighWaterResponse` for per-partition lag queries
 - `CreateTopicRequest` encode/decode (response = bare Status byte via `readStatus`)
 - `DefaultPartitioner` — FNV-1a 32-bit over the key, Go-compatible; keyless records round-robin
+- `FetchResponse` encode/decode (codec=None) with CRC32C-framed records
+- `ProduceBatchRequest` / `ProduceBatchResponse` encode/decode
+- `crc32c` (Castagnoli, Go-compatible)
 - `connectTcp` / `TcpTransport` — Node TCP transport with handshake, frame reassembly, and per-connection request serialisation
 - `Client` — user-facing SDK: `connect` / `publish` / `metadata` / `highWater` / `createTopic` / `close` with sensible defaults
 - `Writer` / `Reader` primitives: u8/u16/u32/i64, short/long strings, long opaque bytes
 - Typed error hierarchy mapped from broker `Status` codes
-- Fixture-driven conformance test suite (42 passing tests)
+- Fixture-driven conformance test suite (53 passing tests)
 
 What's planned (tracking the [multi-model roadmap](https://github.com/jedi-knights/holocron/blob/main/docs/multimodel/roadmap.md)):
 
-- `FetchResponse` encode/decode + `client.fetch` (deferred until a fixture is available in the main repo)
-- `client.subscribe` consumer-side API with per-partition offset tracking and rewind
-- Batched producer (`client.publishBatch` + linger window)
+- `client.fetch` + `client.subscribe` on the `Client` facade
+- Batched producer convenience (`client.publishBatch` + linger window)
+- LZ4 codec support on FetchResponse
 - Consumer groups with range-assignment rebalancing
 - Consumer groups with range-assignment rebalancing
 - TLS and mTLS transports
