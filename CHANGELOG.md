@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 4 (TCP transport)
+
+- `Transport` interface + `TcpTransport` implementation in `src/transport.ts`.
+- `connectTcp({ host, port, credential?, connectTimeoutMs? })` convenience constructor: opens the socket, runs the wire-v1 handshake, returns a ready `Transport`. Rejects (and tears the socket down) if the handshake is rejected or the connect deadline elapses.
+- Frame reassembly: a single TCP read may deliver part of one frame or several back-to-back; `TcpTransport` buffers and emits whole frames via `decodeFrame`.
+- Request serialisation: wire v1 has no reqID in the envelope, so the transport holds at most one in-flight request per connection and queues the rest. Matches the Go SDK's connection shape.
+- Error normalisation: every teardown path (socket error, remote close, caller close) rejects pending requests with a `ProtocolError`, so callers only need to catch the `HolocronError` hierarchy.
+- In-process mock-server tests covering: handshake success, VersionMismatch handshake rejection, strict in-flight serialisation, mid-flight server close, and a chunked response split across two TCP writes.
+
 ### Added — slice 3 (CreateTopicRequest + Partitioner)
 
 - `encodeCreateTopicRequest` / `decodeCreateTopicRequest`: `name(u32-string) | partitionCount(u32) | retentionMs(i64) | segmentBytes(i64) | compacted(u8)`. Response is a bare Status byte via the frame layer; use `readStatus` on the response body.

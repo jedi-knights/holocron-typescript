@@ -47,14 +47,15 @@ What's shipped today:
 - `HighWaterRequest` / `HighWaterResponse` for per-partition lag queries
 - `CreateTopicRequest` encode/decode (response = bare Status byte via `readStatus`)
 - `DefaultPartitioner` — FNV-1a 32-bit over the key, Go-compatible; keyless records round-robin
+- `connectTcp` / `TcpTransport` — Node TCP transport with handshake, frame reassembly, and per-connection request serialisation
 - `Writer` / `Reader` primitives: u8/u16/u32/i64, short/long strings, long opaque bytes
 - Typed error hierarchy mapped from broker `Status` codes
-- Fixture-driven conformance test suite (28 passing tests)
+- Fixture-driven conformance test suite (34 passing tests)
 
 What's planned (tracking the [multi-model roadmap](https://github.com/jedi-knights/holocron/blob/main/docs/multimodel/roadmap.md)):
 
 - `FetchResponse` encode/decode (deferred until a fixture is available in the main repo)
-- `Client.connect` / `publish` / `fetch` / `subscribe` / `highWater` / `createTopic` over TCP
+- `Client.connect` / `publish` / `fetch` / `subscribe` / `highWater` / `createTopic` facade over the transport
 - `Producer.send` with per-record and batched variants
 - Consumer with per-partition offset tracking and rewind
 - Consumer groups with range-assignment rebalancing
