@@ -8,8 +8,8 @@
  * (`go run ./scripts/wire-capture --format=json` in the main
  * repo) and refreshed by `npm run fixtures:refresh`.
  *
- * This slice ships only the HandshakeRequest conformance test.
- * ProduceRequest / FetchRequest / etc. land in follow-ups as
+ * HandshakeRequest + ProduceRequest + ProduceResponse are pinned
+ * today. FetchRequest / FetchResponse / etc. land in follow-ups as
  * their encoders are implemented.
  */
 
@@ -18,7 +18,11 @@ import {
   type CredentialKind,
   WIRE_VERSION,
   decodeHandshakeRequest,
+  decodeProduceRequest,
+  decodeProduceResponse,
   encodeHandshakeRequest,
+  encodeProduceRequest,
+  encodeProduceResponse,
 } from "../src/wire.js";
 import fixtures from "./fixtures/wire-v1-fixtures.json" with { type: "json" };
 
@@ -99,6 +103,59 @@ describe("HandshakeRequest conformance", () => {
     expect(toHex(decoded.credential)).toBe(
       toHex(base64Decode(fixture.struct.Credential_b64 as string)),
     );
+  });
+});
+
+describe("ProduceRequest conformance", () => {
+  const fixture = requireFixture("ProduceRequest");
+  const wantBytes = fromHex(fixture.hex);
+  const recStruct = fixture.struct.Record as {
+    HeaderKeys: readonly string[];
+    Key_b64: string;
+    Offset: number;
+    Timestamp: number;
+    Value_b64: string;
+  };
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeProduceRequest({
+      topic: fixture.struct.Topic as string,
+      partition: fixture.struct.Partition as number,
+      record: {
+        offset: BigInt(recStruct.Offset),
+        timestamp: BigInt(recStruct.Timestamp),
+        key: base64Decode(recStruct.Key_b64),
+        value: base64Decode(recStruct.Value_b64),
+        headers: [],
+      },
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeProduceRequest(wantBytes);
+    expect(decoded.topic).toBe(fixture.struct.Topic);
+    expect(decoded.partition).toBe(fixture.struct.Partition);
+    expect(decoded.record.offset).toBe(BigInt(recStruct.Offset));
+    expect(decoded.record.timestamp).toBe(BigInt(recStruct.Timestamp));
+    expect(toHex(decoded.record.key)).toBe(toHex(base64Decode(recStruct.Key_b64)));
+    expect(toHex(decoded.record.value)).toBe(toHex(base64Decode(recStruct.Value_b64)));
+    expect(decoded.record.headers).toHaveLength(0);
+  });
+});
+
+describe("ProduceResponse conformance", () => {
+  const fixture = requireFixture("ProduceResponse");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeProduceResponse({ offset: BigInt(fixture.struct.Offset as number) });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeProduceResponse(wantBytes);
+    expect(decoded.offset).toBe(BigInt(fixture.struct.Offset as number));
   });
 });
 

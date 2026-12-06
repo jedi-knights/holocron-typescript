@@ -273,6 +273,13 @@ export class Writer {
     this.writeBytes(v);
   }
 
+  /** u32-length-prefixed UTF-8 string. Holocron wire v1 uses this
+   * for topic names, consumer-group IDs, and other identifiers
+   * that may exceed the 0xFFFF ceiling of writeShortString. */
+  writeLongString(v: string): void {
+    this.writeLongBytes(new TextEncoder().encode(v));
+  }
+
   private ensure(n: number): void {
     if (this.off + n <= this.buf.length) {
       return;
@@ -347,6 +354,12 @@ export class Reader {
     return this.readBytes(len);
   }
 
+  /** u32-length-prefixed UTF-8 string. */
+  readLongString(): string {
+    const bytes = this.readLongBytes();
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  }
+
   private need(n: number): void {
     if (this.off + n > this.buf.length) {
       throw new ProtocolError(
@@ -409,4 +422,120 @@ export function decodeHandshakeResponse(body: Uint8Array): HandshakeResponse {
   const status = r.readUint8() as Status;
   const message = r.readShortString();
   return { status, message };
+}
+
+// ----------------------------------------------------------------------------
+// Record encode / decode (used inside ProduceRequest + FetchResponse)
+// ----------------------------------------------------------------------------
+
+/**
+ * Wire v1 record layout, pinned against the fixture file:
+ *
+ *   offset        i64 (big-endian)
+ *   timestamp     i64 (big-endian) — Unix milliseconds
+ *   key           u32-length-prefixed opaque bytes
+ *   value         u32-length-prefixed opaque bytes
+ *   header count  u32 (big-endian)
+ *   repeated:
+ *     header key    u32-length-prefixed UTF-8
+ *     header value  u32-length-prefixed opaque bytes
+ *
+ * On a ProduceRequest, the client always sets `offset = 0n` — the
+ * broker assigns the authoritative offset and returns it in the
+ * ProduceResponse. `timestamp = 0n` lets the broker stamp its own.
+ */
+export interface WireRecord {
+  readonly offset: bigint;
+  readonly timestamp: bigint;
+  readonly key: Uint8Array;
+  readonly value: Uint8Array;
+  readonly headers: readonly WireHeader[];
+}
+
+/**
+ * One header on a wire-v1 record. Key is UTF-8; value is opaque
+ * bytes. Order is preserved on delivery.
+ */
+export interface WireHeader {
+  readonly key: string;
+  readonly value: Uint8Array;
+}
+
+export function encodeWireRecord(w: Writer, r: WireRecord): void {
+  w.writeInt64(r.offset);
+  w.writeInt64(r.timestamp);
+  w.writeLongBytes(r.key);
+  w.writeLongBytes(r.value);
+  w.writeUint32(r.headers.length);
+  for (const h of r.headers) {
+    w.writeLongString(h.key);
+    w.writeLongBytes(h.value);
+  }
+}
+
+export function decodeWireRecord(r: Reader): WireRecord {
+  const offset = r.readInt64();
+  const timestamp = r.readInt64();
+  const key = r.readLongBytes().slice();
+  const value = r.readLongBytes().slice();
+  const headerCount = r.readUint32();
+  const headers: WireHeader[] = [];
+  for (let i = 0; i < headerCount; i++) {
+    const hKey = r.readLongString();
+    const hValue = r.readLongBytes().slice();
+    headers.push({ key: hKey, value: hValue });
+  }
+  return { offset, timestamp, key, value, headers };
+}
+
+// ----------------------------------------------------------------------------
+// ProduceRequest / ProduceResponse
+// ----------------------------------------------------------------------------
+
+/**
+ * Append one record to a topic partition.
+ * Body layout: topic(u32-string), partition(u32), then one inline
+ * record (see encodeWireRecord). No reserved framing on the body
+ * itself — the Frame layer owns envelope bytes.
+ */
+export interface ProduceRequest {
+  readonly topic: string;
+  readonly partition: number;
+  readonly record: WireRecord;
+}
+
+export function encodeProduceRequest(req: ProduceRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.topic);
+  w.writeUint32(req.partition);
+  encodeWireRecord(w, req.record);
+  return w.toBytes();
+}
+
+export function decodeProduceRequest(body: Uint8Array): ProduceRequest {
+  const r = new Reader(body);
+  const topic = r.readLongString();
+  const partition = r.readUint32();
+  const record = decodeWireRecord(r);
+  return { topic, partition, record };
+}
+
+/**
+ * The broker's acknowledgement of a ProduceRequest. Offset is the
+ * authoritative position the record landed at within its partition.
+ */
+export interface ProduceResponse {
+  readonly offset: bigint;
+}
+
+export function encodeProduceResponse(resp: ProduceResponse): Uint8Array {
+  const w = new Writer();
+  w.writeInt64(resp.offset);
+  return w.toBytes();
+}
+
+export function decodeProduceResponse(body: Uint8Array): ProduceResponse {
+  const r = new Reader(body);
+  const offset = r.readInt64();
+  return { offset };
 }
