@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 10 (Idempotent producer)
+
+- `Client.connect({ idempotent: true })` enables broker-side deduplication. A fresh client generates a random 128-bit producer ID (hex-encoded, 32 chars) and stamps two headers on every record:
+  - `holocron.producer.id` — the producer identity
+  - `holocron.producer.seq` — monotonic per-partition u64, big-endian, starting at 0
+- Combined with broker-side dedup, a retry of an already-applied write becomes a no-op instead of a duplicate record.
+- Applies to both `publish` and `publishBatch`. A batch stamps consecutive sequences for all records, advancing the per-partition counter by `records.length`.
+- `client.isIdempotent` getter exposes whether the client is in idempotent mode.
+- Module-level helpers exported for callers that want to drive stamping by hand: `newProducerID`, `encodeIdempotencySeq`, `stampIdempotencyHeaders`, plus the two header-key constants.
+- Tests pin: hex-shape of generated IDs; cryptographic uniqueness (100 IDs, 100 distinct); byte-exact big-endian sequence encoding; stamping order (id before seq, both after user headers); non-mutation; headers reach the broker + seq advances per partition; idempotent batches produce `[0, 1, 2, ...]` on a single partition.
+
 ### Added — slice 9 (TLS transport)
 
 - `connectTls({ host, port, tls, credential?, connectTimeoutMs? })` — new transport factory wrapping `tls.connect`. Mirrors `connectTcp` otherwise: the handshake + frame layer are identical inside the TLS tunnel.

@@ -26,6 +26,14 @@ export { makeRecord } from "./record.js";
 export type { Partitioner } from "./partitioner.js";
 export { DefaultPartitioner, fnv1a32 } from "./partitioner.js";
 
+export {
+  HeaderProducerID,
+  HeaderProducerSeq,
+  encodeSeq as encodeIdempotencySeq,
+  newProducerID,
+  stampIdempotencyHeaders,
+} from "./idempotency.js";
+
 export type { TcpTransportOptions, TlsTransportOptions, Transport } from "./transport.js";
 export { connectTcp, connectTls, TcpTransport } from "./transport.js";
 
