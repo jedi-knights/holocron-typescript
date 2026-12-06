@@ -11,6 +11,7 @@
  * not yet pinned by a fixture in the main repo.
  */
 
+import { newProducerID, stampIdempotencyHeaders } from "./idempotency.js";
 import { DefaultPartitioner, type Partitioner } from "./partitioner.js";
 import type { Header, PartitionRef, Record } from "./record.js";
 import { type TlsTransportOptions, type Transport, connectTcp, connectTls } from "./transport.js";
@@ -44,6 +45,20 @@ import {
  */
 export interface ClientOptions extends TlsTransportOptions {
   readonly partitioner?: Partitioner;
+  /**
+   * Enable idempotent-producer semantics. When true, the client
+   * generates a random 128-bit producer ID at construction time
+   * and stamps `holocron.producer.id` + `holocron.producer.seq`
+   * on every record it publishes. Combined with broker-side
+   * deduplication, a retry of an already-applied write becomes
+   * a no-op instead of a duplicate record.
+   *
+   * Sequence counters are per-partition and start at 0. Rolling
+   * them back (e.g. for retries that duplicate the same record
+   * on purpose) is not exposed here — when idempotent is on, the
+   * broker is the source of truth for whether a write landed.
+   */
+  readonly idempotent?: boolean;
 }
 
 /**
@@ -164,10 +179,17 @@ export interface SubscribeOptions {
  */
 export class Client {
   private readonly partitionCountCache = new Map<string, number>();
+  /**
+   * Per-partition idempotency sequence counters. Key format is
+   * `topic#partition`. Only populated when the client was
+   * constructed with `idempotent: true`.
+   */
+  private readonly idempSeqs = new Map<string, bigint>();
 
   private constructor(
     private readonly transport: Transport,
     private readonly partitioner: Partitioner,
+    private readonly producerID: string | null,
   ) {}
 
   /**
@@ -181,7 +203,8 @@ export class Client {
    */
   static async connect(opts: ClientOptions): Promise<Client> {
     const transport = opts.tls !== undefined ? await connectTls(opts) : await connectTcp(opts);
-    return new Client(transport, opts.partitioner ?? new DefaultPartitioner());
+    const producerID = opts.idempotent === true ? newProducerID() : null;
+    return new Client(transport, opts.partitioner ?? new DefaultPartitioner(), producerID);
   }
 
   /**
@@ -206,7 +229,7 @@ export class Client {
         timestamp: toTimestamp(input.timestampMs),
         key,
         value,
-        headers,
+        headers: this.maybeStampHeaders(topic, partition, headers),
       },
     });
     const resp = await this.call({ op: OpCode.Produce, body });
@@ -232,7 +255,10 @@ export class Client {
     if (inputs.length === 0) {
       throw new Error("publishBatch: empty inputs");
     }
-    const records: WireRecord[] = inputs.map((input) => ({
+    // Build keyed records first so partition selection can read
+    // the first one's key, THEN stamp idempotency headers once we
+    // know the partition (the sequence counter is per-partition).
+    const base: WireRecord[] = inputs.map((input) => ({
       offset: 0n,
       timestamp: toTimestamp(input.timestampMs),
       key: toBytes(input.key),
@@ -241,9 +267,13 @@ export class Client {
     }));
     let chosen = partition;
     if (chosen === undefined) {
-      const firstKey = records[0]?.key ?? new Uint8Array(0);
+      const firstKey = base[0]?.key ?? new Uint8Array(0);
       chosen = await this.pickPartition(topic, firstKey);
     }
+    const records: WireRecord[] = base.map((rec) => ({
+      ...rec,
+      headers: this.maybeStampHeaders(topic, chosen, rec.headers),
+    }));
     const body = encodeProduceBatchRequest({
       topic,
       partition: chosen,
@@ -398,6 +428,30 @@ export class Client {
 
   private async call(req: Frame): Promise<Frame> {
     return this.transport.request(req);
+  }
+
+  /**
+   * If idempotent mode is on, append the two broker-dedup headers
+   * to `headers` and advance the per-partition sequence counter.
+   * Returns the headers unchanged when idempotent mode is off.
+   */
+  private maybeStampHeaders(
+    topic: string,
+    partition: number,
+    headers: readonly Header[],
+  ): readonly Header[] {
+    if (this.producerID === null) {
+      return headers;
+    }
+    const key = `${topic}#${partition}`;
+    const seq = this.idempSeqs.get(key) ?? 0n;
+    this.idempSeqs.set(key, seq + 1n);
+    return stampIdempotencyHeaders(headers, this.producerID, seq);
+  }
+
+  /** True when this client stamps idempotency headers. */
+  get isIdempotent(): boolean {
+    return this.producerID !== null;
   }
 }
 

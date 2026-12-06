@@ -12,6 +12,7 @@ import * as net from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Client } from "../src/client.js";
 import { TopicExistsError, UnknownTopicError } from "../src/errors.js";
+import { HeaderProducerID, HeaderProducerSeq } from "../src/idempotency.js";
 import { DefaultPartitioner } from "../src/partitioner.js";
 import {
   Codec,
@@ -79,6 +80,11 @@ class MockBroker {
   setTopic(name: string, partitionCount: number): void {
     this.partitionCounts.set(name, partitionCount);
     this.existingTopics.add(name);
+  }
+
+  /** Test-helper: snapshot of records the broker has recorded. */
+  recordsFor(topic: string, partition: number): readonly WireRecord[] {
+    return this.log.get(`${topic}#${partition}`) ?? [];
   }
 
   async stop(): Promise<void> {
@@ -410,6 +416,90 @@ describe("Client", () => {
       got.push(new TextDecoder().decode(rec.value));
     }
     expect(got).toEqual(["a", "b", "c"]);
+  });
+
+  it("idempotent publish stamps producer-id + per-partition sequence headers", async () => {
+    broker.setTopic("events", 2);
+    client = await Client.connect({
+      host: "127.0.0.1",
+      port: broker.boundPort,
+      idempotent: true,
+    });
+    expect(client.isIdempotent).toBe(true);
+
+    await client.publish("events", { partition: 0, value: "a" });
+    await client.publish("events", { partition: 0, value: "b" });
+    await client.publish("events", { partition: 1, value: "c" });
+
+    const p0 = broker.recordsFor("events", 0);
+    const p1 = broker.recordsFor("events", 1);
+    expect(p0).toHaveLength(2);
+    expect(p1).toHaveLength(1);
+
+    // Every record carries both headers.
+    for (const rec of [...p0, ...p1]) {
+      const id = rec.headers.find((h) => h.key === HeaderProducerID);
+      const seq = rec.headers.find((h) => h.key === HeaderProducerSeq);
+      expect(id).toBeDefined();
+      expect(seq).toBeDefined();
+      // ID shape: 32 hex chars.
+      expect(new TextDecoder().decode(id?.value)).toMatch(/^[0-9a-f]{32}$/);
+      // Seq shape: 8 bytes big-endian.
+      expect(seq?.value.length).toBe(8);
+    }
+
+    // Partition 0 should see seqs [0, 1]; partition 1 sees [0].
+    const seq = (rec: { headers: readonly { key: string; value: Uint8Array }[] }): bigint => {
+      const h = rec.headers.find((hh) => hh.key === HeaderProducerSeq);
+      if (h === undefined) {
+        throw new Error("no seq header");
+      }
+      return new DataView(h.value.buffer, h.value.byteOffset, h.value.byteLength).getBigUint64(
+        0,
+        false,
+      );
+    };
+    expect(seq(p0[0] ?? { headers: [] })).toBe(0n);
+    expect(seq(p0[1] ?? { headers: [] })).toBe(1n);
+    expect(seq(p1[0] ?? { headers: [] })).toBe(0n);
+
+    // ID is stable across publishes and across partitions.
+    const ids = new Set(
+      [...p0, ...p1].map((rec) =>
+        new TextDecoder().decode(rec.headers.find((h) => h.key === HeaderProducerID)?.value),
+      ),
+    );
+    expect(ids.size).toBe(1);
+  });
+
+  it("non-idempotent publish does not stamp headers", async () => {
+    broker.setTopic("events", 1);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    expect(client.isIdempotent).toBe(false);
+    await client.publish("events", { partition: 0, value: "a" });
+    const rec = broker.recordsFor("events", 0)[0];
+    expect(rec?.headers).toHaveLength(0);
+  });
+
+  it("idempotent publishBatch stamps a run of consecutive sequences", async () => {
+    broker.setTopic("events", 1);
+    client = await Client.connect({
+      host: "127.0.0.1",
+      port: broker.boundPort,
+      idempotent: true,
+    });
+    await client.publishBatch("events", [{ value: "a" }, { value: "b" }, { value: "c" }], 0);
+    const seqs = broker.recordsFor("events", 0).map((rec) => {
+      const h = rec.headers.find((hh) => hh.key === HeaderProducerSeq);
+      if (h === undefined) {
+        throw new Error("missing seq header");
+      }
+      return new DataView(h.value.buffer, h.value.byteOffset, h.value.byteLength).getBigUint64(
+        0,
+        false,
+      );
+    });
+    expect(seqs).toEqual([0n, 1n, 2n]);
   });
 
   it("subscribe honors AbortSignal between records", async () => {
