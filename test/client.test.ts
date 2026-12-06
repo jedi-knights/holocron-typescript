@@ -502,6 +502,85 @@ describe("Client", () => {
     expect(seqs).toEqual([0n, 1n, 2n]);
   });
 
+  it("lingerMs coalesces concurrent publishes into one batch", async () => {
+    broker.setTopic("events", 1);
+    const c = await Client.connect({
+      host: "127.0.0.1",
+      port: broker.boundPort,
+      lingerMs: 20,
+    });
+    client = c;
+    // Fire 5 publishes in quick succession; the linger window
+    // (20 ms) catches all of them.
+    const results = await Promise.all(
+      Array.from({ length: 5 }, (_, i) => c.publish("events", { partition: 0, value: `v${i}` })),
+    );
+    expect(results.map((r) => r.offset)).toEqual([0n, 1n, 2n, 3n, 4n]);
+    // All 5 records present on the broker side.
+    expect(broker.recordsFor("events", 0)).toHaveLength(5);
+  });
+
+  it("lingerMaxRecords flushes the batch early", async () => {
+    broker.setTopic("events", 1);
+    const c = await Client.connect({
+      host: "127.0.0.1",
+      port: broker.boundPort,
+      // Window is long enough that we'd normally wait,
+      // but the cap forces an immediate flush at 3 records.
+      lingerMs: 500,
+      lingerMaxRecords: 3,
+    });
+    client = c;
+    const started = Date.now();
+    const results = await Promise.all(
+      Array.from({ length: 3 }, (_, i) => c.publish("events", { partition: 0, value: `v${i}` })),
+    );
+    const elapsed = Date.now() - started;
+    expect(results.map((r) => r.offset)).toEqual([0n, 1n, 2n]);
+    // Early flush means well under the 500 ms window.
+    expect(elapsed).toBeLessThan(200);
+  });
+
+  it("linger + idempotent stamps consecutive sequences in the batch", async () => {
+    broker.setTopic("events", 1);
+    const c = await Client.connect({
+      host: "127.0.0.1",
+      port: broker.boundPort,
+      lingerMs: 20,
+      idempotent: true,
+    });
+    client = c;
+    await Promise.all(
+      Array.from({ length: 4 }, (_, i) => c.publish("events", { partition: 0, value: `v${i}` })),
+    );
+    const seqs = broker.recordsFor("events", 0).map((rec) => {
+      const h = rec.headers.find((hh) => hh.key === HeaderProducerSeq);
+      if (h === undefined) {
+        throw new Error("missing seq header");
+      }
+      return new DataView(h.value.buffer, h.value.byteOffset, h.value.byteLength).getBigUint64(
+        0,
+        false,
+      );
+    });
+    expect(seqs).toEqual([0n, 1n, 2n, 3n]);
+  });
+
+  it("close flushes pending linger batches", async () => {
+    broker.setTopic("events", 1);
+    client = await Client.connect({
+      host: "127.0.0.1",
+      port: broker.boundPort,
+      lingerMs: 5000, // long window on purpose
+    });
+    // Fire-and-track-promise so close() can race the linger.
+    const inFlight = client.publish("events", { partition: 0, value: "x" });
+    await client.close();
+    const r = await inFlight;
+    client = null; // tell afterEach we handled it
+    expect(r.offset).toBe(0n);
+  });
+
   it("subscribe honors AbortSignal between records", async () => {
     broker.setTopic("events", 1);
     client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });

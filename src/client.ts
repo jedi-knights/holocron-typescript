@@ -59,6 +59,26 @@ export interface ClientOptions extends TlsTransportOptions {
    * broker is the source of truth for whether a write landed.
    */
   readonly idempotent?: boolean;
+
+  /**
+   * Producer-linger window in milliseconds. When > 0, `publish`
+   * calls accumulate per partition and flush as a single
+   * `publishBatch` after this delay (or when
+   * `lingerMaxRecords` is hit, whichever is first). Each caller's
+   * promise resolves with the broker-assigned offset for their
+   * specific record once the batch acks.
+   *
+   * Default: 0 (linger disabled — each `publish` is its own
+   * round trip). Typical production value: 5–20 ms.
+   */
+  readonly lingerMs?: number;
+
+  /**
+   * Maximum records allowed to accumulate in a single linger
+   * batch before forcing an early flush. Default 1024. Ignored
+   * when `lingerMs` is 0.
+   */
+  readonly lingerMaxRecords?: number;
 }
 
 /**
@@ -177,6 +197,27 @@ export interface SubscribeOptions {
  * single-threaded-caller workloads. Multi-producer pools wrap
  * several `Client` instances.
  */
+/**
+ * One in-flight record waiting on a linger batch.
+ */
+interface PendingPublish {
+  readonly record: WireRecord;
+  readonly resolve: (r: PublishResult) => void;
+  readonly reject: (e: unknown) => void;
+}
+
+/**
+ * Per-partition linger state. Records accumulate here until the
+ * window elapses (or the max-records cap is hit), then flush as
+ * one `publishBatch`.
+ */
+interface LingerBatch {
+  readonly topic: string;
+  readonly partition: number;
+  readonly pending: PendingPublish[];
+  timer: NodeJS.Timeout | null;
+}
+
 export class Client {
   private readonly partitionCountCache = new Map<string, number>();
   /**
@@ -185,11 +226,15 @@ export class Client {
    * constructed with `idempotent: true`.
    */
   private readonly idempSeqs = new Map<string, bigint>();
+  /** Per-(topic, partition) linger buffers. */
+  private readonly linger = new Map<string, LingerBatch>();
 
   private constructor(
     private readonly transport: Transport,
     private readonly partitioner: Partitioner,
     private readonly producerID: string | null,
+    private readonly lingerMs: number,
+    private readonly lingerMaxRecords: number,
   ) {}
 
   /**
@@ -204,7 +249,13 @@ export class Client {
   static async connect(opts: ClientOptions): Promise<Client> {
     const transport = opts.tls !== undefined ? await connectTls(opts) : await connectTcp(opts);
     const producerID = opts.idempotent === true ? newProducerID() : null;
-    return new Client(transport, opts.partitioner ?? new DefaultPartitioner(), producerID);
+    return new Client(
+      transport,
+      opts.partitioner ?? new DefaultPartitioner(),
+      producerID,
+      opts.lingerMs ?? 0,
+      opts.lingerMaxRecords ?? 1024,
+    );
   }
 
   /**
@@ -220,15 +271,26 @@ export class Client {
     const value = toBytes(input.value);
     const headers = input.headers ?? [];
     const partition = input.partition ?? (await this.pickPartition(topic, key));
+    const record: WireRecord = {
+      offset: 0n,
+      timestamp: toTimestamp(input.timestampMs),
+      key,
+      value,
+      headers,
+    };
+    // Linger path: stage the record on the per-partition buffer
+    // and return a promise that resolves when the eventual batch
+    // acks. Idempotency stamping happens at flush time so every
+    // partition's counter advances in batch order.
+    if (this.lingerMs > 0) {
+      return this.enqueueLinger(topic, partition, record);
+    }
 
     const body = encodeProduceRequest({
       topic,
       partition,
       record: {
-        offset: 0n,
-        timestamp: toTimestamp(input.timestampMs),
-        key,
-        value,
+        ...record,
         headers: this.maybeStampHeaders(topic, partition, headers),
       },
     });
@@ -236,6 +298,87 @@ export class Client {
     const { rest } = readStatus(resp.body);
     const { offset } = decodeProduceResponse(rest);
     return { topic, partition, offset };
+  }
+
+  /**
+   * Append `record` to the per-partition linger buffer and
+   * return a promise that resolves with the broker-assigned
+   * offset once the buffer flushes. Arms the timer on first
+   * enqueue; flushes immediately when the buffer hits the
+   * `lingerMaxRecords` cap.
+   */
+  private enqueueLinger(
+    topic: string,
+    partition: number,
+    record: WireRecord,
+  ): Promise<PublishResult> {
+    return new Promise<PublishResult>((resolve, reject) => {
+      const key = `${topic}#${partition}`;
+      let batch = this.linger.get(key);
+      if (batch === undefined) {
+        batch = { topic, partition, pending: [], timer: null };
+        this.linger.set(key, batch);
+      }
+      batch.pending.push({ record, resolve, reject });
+      if (batch.pending.length >= this.lingerMaxRecords) {
+        void this.flushLingerNow(key);
+        return;
+      }
+      if (batch.timer === null) {
+        batch.timer = setTimeout(() => {
+          void this.flushLingerNow(key);
+        }, this.lingerMs);
+      }
+    });
+  }
+
+  /** Flush the linger buffer for `key` immediately. Returns a
+   * promise that resolves once the batch has been acked (or
+   * rejected), so callers can serialise shutdown against it. */
+  private flushLingerNow(key: string): Promise<void> {
+    const batch = this.linger.get(key);
+    if (batch === undefined || batch.pending.length === 0) {
+      return Promise.resolve();
+    }
+    this.linger.delete(key);
+    if (batch.timer !== null) {
+      clearTimeout(batch.timer);
+    }
+    return this.flushLingerBatch(batch);
+  }
+
+  private async flushLingerBatch(batch: LingerBatch): Promise<void> {
+    const pending = batch.pending;
+    const records: WireRecord[] = pending.map((p) => ({
+      ...p.record,
+      headers: this.maybeStampHeaders(batch.topic, batch.partition, p.record.headers),
+    }));
+    try {
+      const body = encodeProduceBatchRequest({
+        topic: batch.topic,
+        partition: batch.partition,
+        codec: Codec.None,
+        records,
+      });
+      const resp = await this.call({ op: OpCode.ProduceBatch, body });
+      const { rest } = readStatus(resp.body);
+      const { baseOffset } = decodeProduceBatchResponse(rest);
+      for (let i = 0; i < pending.length; i++) {
+        const entry = pending[i];
+        if (entry === undefined) {
+          continue;
+        }
+        entry.resolve({
+          topic: batch.topic,
+          partition: batch.partition,
+          offset: baseOffset + BigInt(i),
+        });
+      }
+    } catch (err) {
+      for (const entry of pending) {
+        entry.reject(err);
+      }
+    }
   }
 
   /**
@@ -412,8 +555,16 @@ export class Client {
     readStatus(resp.body);
   }
 
-  /** Close the underlying transport. Idempotent. */
+  /**
+   * Flush every pending linger batch and close the underlying
+   * transport. Idempotent. Pending publishes whose flush
+   * succeeds resolve normally; any that hit a transport error
+   * reject with the mapped typed exception.
+   */
   async close(): Promise<void> {
+    // Snapshot keys because flushLingerNow mutates the map.
+    const keys = Array.from(this.linger.keys());
+    await Promise.all(keys.map((k) => this.flushLingerNow(k)));
     await this.transport.close();
   }
 

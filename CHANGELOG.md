@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 11 (Producer linger)
+
+- `Client.connect({ lingerMs, lingerMaxRecords? })` opts the client into producer linger. When `lingerMs > 0`, individual `publish` calls accumulate per partition and flush as a single `publishBatch` after the window elapses — or earlier if the buffer hits `lingerMaxRecords` (default 1024).
+- Each caller's `publish` promise resolves with the broker-assigned offset for their specific record (`baseOffset + i`).
+- Combines cleanly with `idempotent: true`: the batch flush stamps consecutive sequences for every record it carries.
+- `client.close()` now flushes pending linger batches before tearing down the transport, so an open batch can't be lost at shutdown.
+- Tests cover: 5-publish coalesce into one batch with consecutive offsets; `lingerMaxRecords` forces an early flush; idempotent+linger stamps `[0n, 1n, 2n, 3n]`; close flushes pending publishes.
+
 ### Added — slice 10 (Idempotent producer)
 
 - `Client.connect({ idempotent: true })` enables broker-side deduplication. A fresh client generates a random 128-bit producer ID (hex-encoded, 32 chars) and stamps two headers on every record:
