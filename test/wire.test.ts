@@ -20,20 +20,26 @@ import {
   WIRE_VERSION,
   decodeCreateTopicRequest,
   decodeFetchRequest,
+  decodeFetchResponse,
   decodeHandshakeRequest,
   decodeHighWaterRequest,
   decodeHighWaterResponse,
   decodeMetadataRequest,
   decodeMetadataResponse,
+  decodeProduceBatchRequest,
+  decodeProduceBatchResponse,
   decodeProduceRequest,
   decodeProduceResponse,
   encodeCreateTopicRequest,
   encodeFetchRequest,
+  encodeFetchResponse,
   encodeHandshakeRequest,
   encodeHighWaterRequest,
   encodeHighWaterResponse,
   encodeMetadataRequest,
   encodeMetadataResponse,
+  encodeProduceBatchRequest,
+  encodeProduceBatchResponse,
   encodeProduceRequest,
   encodeProduceResponse,
 } from "../src/wire.js";
@@ -289,6 +295,98 @@ describe("CreateTopicRequest conformance", () => {
     expect(decoded.retentionMs).toBe(BigInt(fixture.struct.RetentionMs as number));
     expect(decoded.segmentBytes).toBe(BigInt(fixture.struct.SegmentBytes as number));
     expect(decoded.compacted).toBe(fixture.struct.Compacted);
+  });
+});
+
+interface FixtureWireRecord {
+  Offset: number;
+  Timestamp: number;
+  Key_b64: string;
+  Value_b64: string;
+  HeaderKeys: readonly string[];
+}
+
+function wireRecordFromFixture(src: FixtureWireRecord) {
+  return {
+    offset: BigInt(src.Offset),
+    timestamp: BigInt(src.Timestamp),
+    key: base64Decode(src.Key_b64),
+    value: base64Decode(src.Value_b64),
+    headers: [],
+  };
+}
+
+describe("FetchResponse conformance", () => {
+  const fixture = requireFixture("FetchResponse");
+  const wantBytes = fromHex(fixture.hex);
+  const recs = fixture.struct.Records as readonly FixtureWireRecord[];
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeFetchResponse({
+      codec: fixture.struct.Codec as Codec,
+      records: recs.map(wireRecordFromFixture),
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeFetchResponse(wantBytes);
+    expect(decoded.codec).toBe(fixture.struct.Codec);
+    expect(decoded.records).toHaveLength(recs.length);
+    for (let i = 0; i < recs.length; i++) {
+      const got = decoded.records[i];
+      const want = recs[i];
+      if (want === undefined || got === undefined) {
+        throw new Error(`missing record at index ${i}`);
+      }
+      expect(got.offset).toBe(BigInt(want.Offset));
+      expect(got.timestamp).toBe(BigInt(want.Timestamp));
+      expect(toHex(got.key)).toBe(toHex(base64Decode(want.Key_b64)));
+      expect(toHex(got.value)).toBe(toHex(base64Decode(want.Value_b64)));
+    }
+  });
+});
+
+describe("ProduceBatchRequest conformance", () => {
+  const fixture = requireFixture("ProduceBatchRequest");
+  const wantBytes = fromHex(fixture.hex);
+  const recs = fixture.struct.Records as readonly FixtureWireRecord[];
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeProduceBatchRequest({
+      topic: fixture.struct.Topic as string,
+      partition: fixture.struct.Partition as number,
+      codec: fixture.struct.Codec as Codec,
+      records: recs.map(wireRecordFromFixture),
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeProduceBatchRequest(wantBytes);
+    expect(decoded.topic).toBe(fixture.struct.Topic);
+    expect(decoded.partition).toBe(fixture.struct.Partition);
+    expect(decoded.codec).toBe(fixture.struct.Codec);
+    expect(decoded.records).toHaveLength(recs.length);
+  });
+});
+
+describe("ProduceBatchResponse conformance", () => {
+  const fixture = requireFixture("ProduceBatchResponse");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeProduceBatchResponse({
+      baseOffset: BigInt(fixture.struct.BaseOffset as number),
+      count: fixture.struct.Count as number,
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeProduceBatchResponse(wantBytes);
+    expect(decoded.baseOffset).toBe(BigInt(fixture.struct.BaseOffset as number));
+    expect(decoded.count).toBe(fixture.struct.Count);
   });
 });
 

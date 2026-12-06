@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 6 (FetchResponse + ProduceBatch + CRC32C)
+
+- `FetchResponse` encode/decode. Body layout: `codec(u8) | count(u32) | repeated framed-record`. Each framed record is `u32 body-length | body | u32 crc32c`, matching the broker's on-disk format byte-for-byte. **Codec=None only** today; LZ4 ships when a decoder dependency lands.
+- `ProduceBatchRequest` / `ProduceBatchResponse` encode/decode. The request body is `topic(u32-string) | partition(u32) | codec(u8) | count(u32) | records...` with records inline (no framing, no CRC — framing is response-side only). The response carries `baseOffset(i64) | count(u32)`; a record at position `i` in the batch lands at `baseOffset + i`.
+- `encodeFramedRecord` / `decodeFramedRecord` — the wire-v1 record framing used in FetchResponse. The decoder verifies the trailing CRC32C and throws `ProtocolError` on mismatch.
+- `src/crc32c.ts` exposes a software CRC32C (Castagnoli) that matches Go's `hash/crc32` byte-for-byte, pinned against RFC-3720-style reference vectors (`""` → `0x00000000`, `"123456789"` → `0xe3069283`, `"abc"` → `0x364b3fb7`, …). Table-driven Sarwate implementation, lazily initialised.
+- Fixtures refreshed from the main repo (adds `FetchResponse`, `ProduceBatchRequest`, `ProduceBatchResponse`).
+- Fixture-pinned conformance tests for all three new opcodes plus the CRC32C reference-vector suite.
+
 ### Added — slice 5 (Client facade)
 
 - `Client` class in `src/client.ts` — the first user-facing SDK surface. Wraps a `Transport` + `Partitioner` so callers don't think about frames, opcodes, or the handshake.
