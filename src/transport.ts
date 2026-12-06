@@ -12,6 +12,7 @@
  */
 
 import * as net from "node:net";
+import * as tls from "node:tls";
 import { ProtocolError } from "./errors.js";
 import {
   CredentialKind,
@@ -82,6 +83,46 @@ const DEFAULT_CONNECT_TIMEOUT_MS = 5000;
  */
 export async function connectTcp(opts: TcpTransportOptions): Promise<Transport> {
   const sock = net.createConnection({ host: opts.host, port: opts.port });
+  sock.setNoDelay(true);
+  const transport = new TcpTransport(sock);
+  try {
+    await transport.waitConnected(opts.connectTimeoutMs ?? DEFAULT_CONNECT_TIMEOUT_MS);
+    await transport.handshake(opts.credential);
+  } catch (err) {
+    sock.destroy();
+    throw err;
+  }
+  return transport;
+}
+
+/**
+ * Options for `connectTls`. Extends TcpTransportOptions with a
+ * `tls` field for the standard Node TLS knobs — `ca`, `cert`,
+ * `key`, `rejectUnauthorized`, `servername`, etc. Pass a bundle
+ * from `fs.readFileSync("/etc/holocron/ca.pem")` to pin a private
+ * CA; set `servername` when dialing an IP but the server cert
+ * carries a hostname SAN.
+ *
+ * For mTLS, set both `cert` + `key` to the client's PEM-encoded
+ * material. The broker verifies against `--mqtt-tls-client-ca`
+ * (or the equivalent native-wire flag).
+ */
+export interface TlsTransportOptions extends TcpTransportOptions {
+  readonly tls?: tls.ConnectionOptions;
+}
+
+/**
+ * Connect to a Holocron broker over TLS, run the handshake, and
+ * return a ready-to-use `Transport`. The entire bytestream is
+ * wrapped — the wire format inside the TLS tunnel is unchanged
+ * from the plain-TCP transport.
+ */
+export async function connectTls(opts: TlsTransportOptions): Promise<Transport> {
+  const sock = tls.connect({
+    host: opts.host,
+    port: opts.port,
+    ...(opts.tls ?? {}),
+  });
   sock.setNoDelay(true);
   const transport = new TcpTransport(sock);
   try {

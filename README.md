@@ -50,19 +50,19 @@ What's shipped today:
 - `FetchResponse` encode/decode (codec=None) with CRC32C-framed records
 - `ProduceBatchRequest` / `ProduceBatchResponse` encode/decode
 - `crc32c` (Castagnoli, Go-compatible)
-- `connectTcp` / `TcpTransport` — Node TCP transport with handshake, frame reassembly, and per-connection request serialisation
+- `connectTcp` / `connectTls` / `TcpTransport` — Node TCP + TLS transports with handshake, frame reassembly, and per-connection request serialisation
 - `Client` — user-facing SDK: `connect` / `publish` / `publishBatch` / `fetch` / `subscribe` / `metadata` / `highWater` / `createTopic` / `close` with sensible defaults
 - `client.subscribe` — async-iterator consumer loop with AbortSignal support and optional stop-at-high-water replay mode
 - `Writer` / `Reader` primitives: u8/u16/u32/i64, short/long strings, long opaque bytes
 - Typed error hierarchy mapped from broker `Status` codes
-- Fixture-driven conformance test suite (60 passing tests)
+- Fixture-driven conformance test suite (62 passing tests)
 
 What's planned (tracking the [multi-model roadmap](https://github.com/jedi-knights/holocron/blob/main/docs/multimodel/roadmap.md)):
 
 - Producer linger window (coalesce `publish` → `publishBatch`)
 - LZ4 codec support on FetchResponse
 - Consumer groups with range-assignment rebalancing
-- TLS / mTLS transport options
+- Idempotent producer (`HeaderProducerID` / `HeaderProducerSeq` stamping)
 - Consumer groups with range-assignment rebalancing
 - TLS and mTLS transports
 - Isomorphic transport (WebSocket for browser targets)
@@ -136,7 +136,27 @@ for await (const rec of client.subscribe("events", batch.partition, {
 await client.close();
 ```
 
-For wire-level work (drive the socket yourself, build a custom transport, etc.) the package also exports every encode/decode function, the `Codec` / `Status` / `OpCode` enums, the `Writer` / `Reader` primitives, and `connectTcp` / `TcpTransport` directly:
+### TLS
+
+Pass a `tls` field on `Client.connect` to dial the broker's TLS listener (or mTLS; add `cert` + `key` for client-cert auth):
+
+```typescript
+import { readFileSync } from "node:fs";
+import { Client } from "holocron-sdk";
+
+const client = await Client.connect({
+  host: "broker.example.com",
+  port: 9093,
+  tls: {
+    ca: readFileSync("/etc/holocron/ca.pem"),
+    // mTLS: present a client cert signed by a CA the broker trusts
+    cert: readFileSync("/etc/holocron/client.pem"),
+    key: readFileSync("/etc/holocron/client-key.pem"),
+  },
+});
+```
+
+For wire-level work (drive the socket yourself, build a custom transport, etc.) the package also exports every encode/decode function, the `Codec` / `Status` / `OpCode` enums, the `Writer` / `Reader` primitives, and `connectTcp` / `connectTls` / `TcpTransport` directly:
 
 ```typescript
 import { encodeFrame, encodeHandshakeRequest, OpCode, CredentialKind, WIRE_VERSION } from "holocron-sdk";
