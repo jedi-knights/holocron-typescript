@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 7 (Client.fetch + Client.publishBatch)
+
+- `client.fetch(topic, partition, { fromOffset, maxRecords?, maxWaitMs?, acceptCodec? })` → `{ topic, partition, codec, records }`. Empty `records` signals "nothing new within `maxWaitMs`" (the broker's idle-tail convention), not an error — callers loop against the result.
+- `client.publishBatch(topic, inputs[], partition?)` → `{ topic, partition, baseOffset, count }`. Records land contiguously; record `i` is at `baseOffset + i`. Partition selection mirrors `publish`: explicit arg wins, else the Partitioner picks from the first record's key.
+- `FetchOptions`, `FetchResult`, `PublishBatchResult` exported from the public surface.
+- Tests cover: empty tail returns zero records, `fromOffset` skips earlier records, batch assigns consecutive offsets, next `publish` after a batch lands at `baseOffset + count`, empty batch input throws.
+
 ### Added — slice 6 (FetchResponse + ProduceBatch + CRC32C)
 
 - `FetchResponse` encode/decode. Body layout: `codec(u8) | count(u32) | repeated framed-record`. Each framed record is `u32 body-length | body | u32 crc32c`, matching the broker's on-disk format byte-for-byte. **Codec=None only** today; LZ4 ships when a decoder dependency lands.
