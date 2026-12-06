@@ -1,0 +1,73 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Lint
+        run: npm run lint
+      - name: Typecheck
+        run: npm run typecheck
+
+  test:
+    name: Test (Node ${{ matrix.node }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["20", "22", "24"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Build
+        run: npm run build
+      - name: Test
+        run: npm test
+
+  fixtures-drift:
+    name: Fixture drift
+    runs-on: ubuntu-latest
+    # Catches the case where the main repo regenerates
+    # wire-v1-fixtures.json but this SDK forgets to refresh. The
+    # Python SDK uses the same gate. Non-blocking for now: the
+    # refresh-fixtures script re-downloads from main and diffs
+    # against the tracked copy; a drift PR is the fix.
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - name: Install dependencies
+        run: npm ci
+      - name: Refresh fixtures
+        run: npm run fixtures:refresh
+      - name: Assert no drift
+        run: |
+          if ! git diff --quiet test/fixtures/wire-v1-fixtures.json; then
+            echo "::error::Fixture file drifted from upstream. Run 'npm run fixtures:refresh' locally and commit."
+            git --no-pager diff test/fixtures/wire-v1-fixtures.json
+            exit 1
+          fi

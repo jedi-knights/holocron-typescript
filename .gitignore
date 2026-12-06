@@ -1,0 +1,19 @@
+node_modules/
+dist/
+coverage/
+*.log
+.DS_Store
+
+# Editor state
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# npm
+.npmrc
+*.tgz
+
+# Env
+.env
+.env.local

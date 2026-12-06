@@ -1,0 +1,412 @@
+/**
+ * Wire-protocol encoder and decoder.
+ *
+ * Byte-for-byte compatible with the Holocron wire v1 contract
+ * documented at
+ * https://github.com/jedi-knights/holocron/blob/main/docs/wire-v1.md
+ * and pinned by the fixture file at
+ * `test/fixtures/wire-v1-fixtures.json`.
+ *
+ * Frame layout (wire v1):
+ *
+ *     +--------+---------------------+--------------+
+ *     | opcode |  body length (u32)  |  body bytes  |
+ *     |  u8    |   big-endian        |              |
+ *     +--------+---------------------+--------------+
+ *
+ * This module intentionally lives at the byte layer; opcode-
+ * specific types (HandshakeRequest, HandshakeResponse, …) are
+ * standalone encode/decode functions below. New opcodes land as
+ * additional encode/decode pairs with their own fixture tests —
+ * the per-fixture conformance suite will catch any layout drift
+ * byte-for-byte.
+ */
+
+import {
+  ForbiddenError,
+  type HolocronError,
+  InternalError,
+  InvalidPartitionError,
+  InvalidRequestError,
+  NotLeaderError,
+  ProtocolError,
+  RateLimitedError,
+  RebalanceNeededError,
+  TopicExistsError,
+  UnauthorizedError,
+  UnknownMemberError,
+  UnknownTopicError,
+  VersionMismatchError,
+} from "./errors.js";
+
+/**
+ * Current WireVersion byte the client advertises in HandshakeRequest.
+ * See `docs/wire-v1-fixtures.json#wire_version` in the main repo.
+ */
+export const WIRE_VERSION = 12;
+
+/** Default maximum frame body length matching the broker default. */
+export const MAX_FRAME_BYTES = 32 * 1024 * 1024;
+
+/** Opcodes frozen by wire v1. Values mirror the Go `proto.OpCode`. */
+export const OpCode = {
+  Produce: 0x01,
+  Fetch: 0x02,
+  Metadata: 0x03,
+  CreateTopic: 0x04,
+  Commit: 0x05,
+  Handshake: 0x06,
+  JoinGroup: 0x07,
+  Heartbeat: 0x08,
+  LeaveGroup: 0x09,
+  Sync: 0x0a,
+  ProduceBatch: 0x0b,
+  HighWater: 0x0c,
+  ClusterMembers: 0x0d,
+  AddVoter: 0x0e,
+  RemoveVoter: 0x0f,
+  ListSegments: 0x10,
+  FetchSegmentChunk: 0x11,
+  DeleteTopic: 0x12,
+  ListTopics: 0x13,
+  ListGroups: 0x14,
+  DescribeGroup: 0x15,
+  ClusterStatus: 0x16,
+  UpdateTopicConfig: 0x17,
+  ListGroupOffsets: 0x18,
+  DeleteGroup: 0x19,
+} as const;
+export type OpCode = (typeof OpCode)[keyof typeof OpCode];
+
+/** Response status byte. Values mirror the Go `proto.Status`. */
+export const Status = {
+  OK: 0x00,
+  UnknownTopic: 0x10,
+  InvalidPartition: 0x11,
+  InvalidRequest: 0x12,
+  TopicExists: 0x13,
+  VersionMismatch: 0x20,
+  UnknownMember: 0x30,
+  RebalanceNeeded: 0x31,
+  NotLeader: 0x40,
+  Unauthorized: 0x50,
+  Forbidden: 0x51,
+  RateLimited: 0x60,
+  Internal: 0xff,
+} as const;
+export type Status = (typeof Status)[keyof typeof Status];
+
+/** Credential kinds in HandshakeRequest. */
+export const CredentialKind = {
+  None: 0x00,
+  APIKey: 0x01,
+  JWT: 0x02,
+} as const;
+export type CredentialKind = (typeof CredentialKind)[keyof typeof CredentialKind];
+
+/** One request or response frame on the wire. */
+export interface Frame {
+  readonly op: OpCode;
+  readonly body: Uint8Array;
+}
+
+// ----------------------------------------------------------------------------
+// Frame encode / decode
+// ----------------------------------------------------------------------------
+
+/**
+ * Serialize `frame` to its 5-byte envelope plus body. Guards the
+ * body length against the configured ceiling so the caller gets a
+ * typed error before anything touches a socket.
+ */
+export function encodeFrame(frame: Frame): Uint8Array {
+  if (frame.body.length > MAX_FRAME_BYTES) {
+    throw new ProtocolError(
+      `frame body ${frame.body.length} exceeds MAX_FRAME_BYTES ${MAX_FRAME_BYTES}`,
+    );
+  }
+  const out = new Uint8Array(5 + frame.body.length);
+  const view = new DataView(out.buffer, out.byteOffset, out.byteLength);
+  view.setUint8(0, frame.op);
+  view.setUint32(1, frame.body.length, false);
+  out.set(frame.body, 5);
+  return out;
+}
+
+/**
+ * Parse a single frame off the head of `chunk`. Returns `null` if
+ * the chunk is short of a full frame — the caller accumulates more
+ * bytes and retries. Throws `ProtocolError` on malformed envelopes.
+ */
+export function decodeFrame(chunk: Uint8Array): { frame: Frame; consumed: number } | null {
+  if (chunk.length < 5) {
+    return null;
+  }
+  const view = new DataView(chunk.buffer, chunk.byteOffset, chunk.byteLength);
+  const op = view.getUint8(0) as OpCode;
+  const bodyLen = view.getUint32(1, false);
+  if (bodyLen > MAX_FRAME_BYTES) {
+    throw new ProtocolError(`frame body ${bodyLen} exceeds MAX_FRAME_BYTES ${MAX_FRAME_BYTES}`);
+  }
+  if (chunk.length < 5 + bodyLen) {
+    return null;
+  }
+  const body = chunk.slice(5, 5 + bodyLen);
+  return { frame: { op, body }, consumed: 5 + bodyLen };
+}
+
+/**
+ * Peel the 1-byte status prefix off a response body. Returns the
+ * remaining payload on success; throws the mapped typed exception
+ * on any non-OK status.
+ */
+export function readStatus(body: Uint8Array): { status: Status; rest: Uint8Array } {
+  if (body.length < 1) {
+    throw new ProtocolError("response body missing status byte");
+  }
+  const status = body[0] as Status;
+  const rest = body.subarray(1);
+  if (status === Status.OK) {
+    return { status, rest };
+  }
+  // Non-OK responses carry a u16-length-prefixed UTF-8 reason.
+  const reason = new Reader(rest).readShortString();
+  throw statusToError(status, reason);
+}
+
+function statusToError(status: Status, reason: string): HolocronError {
+  switch (status) {
+    case Status.UnknownTopic:
+      return new UnknownTopicError(reason);
+    case Status.InvalidPartition:
+      return new InvalidPartitionError(reason);
+    case Status.InvalidRequest:
+      return new InvalidRequestError(reason);
+    case Status.TopicExists:
+      return new TopicExistsError(reason);
+    case Status.VersionMismatch:
+      return new VersionMismatchError(reason);
+    case Status.UnknownMember:
+      return new UnknownMemberError(reason);
+    case Status.RebalanceNeeded:
+      return new RebalanceNeededError(reason);
+    case Status.NotLeader:
+      return new NotLeaderError(reason);
+    case Status.Unauthorized:
+      return new UnauthorizedError(reason);
+    case Status.Forbidden:
+      return new ForbiddenError(reason);
+    case Status.RateLimited:
+      return new RateLimitedError(reason);
+    case Status.Internal:
+      return new InternalError(reason);
+    default:
+      return new ProtocolError(`unknown status 0x${status.toString(16)}: ${reason}`);
+  }
+}
+
+// ----------------------------------------------------------------------------
+// Primitive encoders / decoders
+// ----------------------------------------------------------------------------
+
+/**
+ * Minimal buffer writer. Starts with a 256-byte backing array and
+ * grows by doubling.
+ */
+export class Writer {
+  private buf: Uint8Array = new Uint8Array(256);
+  private view: DataView = new DataView(this.buf.buffer);
+  private off = 0;
+
+  get length(): number {
+    return this.off;
+  }
+
+  /** Copy the written bytes into a freshly-allocated `Uint8Array`. */
+  toBytes(): Uint8Array {
+    return this.buf.slice(0, this.off);
+  }
+
+  writeUint8(v: number): void {
+    this.ensure(1);
+    this.view.setUint8(this.off, v);
+    this.off += 1;
+  }
+
+  writeUint16(v: number): void {
+    this.ensure(2);
+    this.view.setUint16(this.off, v, false);
+    this.off += 2;
+  }
+
+  writeUint32(v: number): void {
+    this.ensure(4);
+    this.view.setUint32(this.off, v, false);
+    this.off += 4;
+  }
+
+  writeInt64(v: bigint): void {
+    this.ensure(8);
+    this.view.setBigInt64(this.off, v, false);
+    this.off += 8;
+  }
+
+  writeBytes(v: Uint8Array): void {
+    this.ensure(v.length);
+    this.buf.set(v, this.off);
+    this.off += v.length;
+  }
+
+  /** u16-length-prefixed UTF-8 string. */
+  writeShortString(v: string): void {
+    const bytes = new TextEncoder().encode(v);
+    if (bytes.length > 0xffff) {
+      throw new ProtocolError(`short string length ${bytes.length} exceeds 0xFFFF`);
+    }
+    this.writeUint16(bytes.length);
+    this.writeBytes(bytes);
+  }
+
+  /** u32-length-prefixed opaque bytes. */
+  writeLongBytes(v: Uint8Array): void {
+    this.writeUint32(v.length);
+    this.writeBytes(v);
+  }
+
+  private ensure(n: number): void {
+    if (this.off + n <= this.buf.length) {
+      return;
+    }
+    let cap = this.buf.length * 2;
+    while (this.off + n > cap) {
+      cap *= 2;
+    }
+    const next = new Uint8Array(cap);
+    next.set(this.buf.subarray(0, this.off));
+    this.buf = next;
+    this.view = new DataView(this.buf.buffer);
+  }
+}
+
+/** Streaming reader; tracks offset into a shared Uint8Array. */
+export class Reader {
+  private readonly view: DataView;
+  private off = 0;
+
+  constructor(private readonly buf: Uint8Array) {
+    this.view = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  }
+
+  get remaining(): number {
+    return this.buf.length - this.off;
+  }
+
+  readUint8(): number {
+    this.need(1);
+    const v = this.view.getUint8(this.off);
+    this.off += 1;
+    return v;
+  }
+
+  readUint16(): number {
+    this.need(2);
+    const v = this.view.getUint16(this.off, false);
+    this.off += 2;
+    return v;
+  }
+
+  readUint32(): number {
+    this.need(4);
+    const v = this.view.getUint32(this.off, false);
+    this.off += 4;
+    return v;
+  }
+
+  readInt64(): bigint {
+    this.need(8);
+    const v = this.view.getBigInt64(this.off, false);
+    this.off += 8;
+    return v;
+  }
+
+  readBytes(n: number): Uint8Array {
+    this.need(n);
+    const v = this.buf.subarray(this.off, this.off + n);
+    this.off += n;
+    return v;
+  }
+
+  readShortString(): string {
+    const len = this.readUint16();
+    const bytes = this.readBytes(len);
+    return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
+  }
+
+  readLongBytes(): Uint8Array {
+    const len = this.readUint32();
+    return this.readBytes(len);
+  }
+
+  private need(n: number): void {
+    if (this.off + n > this.buf.length) {
+      throw new ProtocolError(
+        `read past end: need ${n} bytes at offset ${this.off}, have ${this.buf.length}`,
+      );
+    }
+  }
+}
+
+// ----------------------------------------------------------------------------
+// HandshakeRequest / HandshakeResponse
+// ----------------------------------------------------------------------------
+
+/**
+ * The client's first frame on a session. Credential bytes are
+ * opaque to the client; the broker interprets them per `kind`.
+ */
+export interface HandshakeRequest {
+  readonly version: number;
+  readonly kind: CredentialKind;
+  readonly credential: Uint8Array;
+}
+
+/**
+ * Broker's reply to HandshakeRequest. `status === Status.OK`
+ * means the handshake succeeded and `message` is empty.
+ */
+export interface HandshakeResponse {
+  readonly status: Status;
+  readonly message: string;
+}
+
+/** Encode a HandshakeRequest body. Does NOT wrap in a frame. */
+export function encodeHandshakeRequest(req: HandshakeRequest): Uint8Array {
+  const w = new Writer();
+  w.writeUint8(req.version);
+  w.writeUint8(req.kind);
+  w.writeLongBytes(req.credential);
+  return w.toBytes();
+}
+
+export function decodeHandshakeRequest(body: Uint8Array): HandshakeRequest {
+  const r = new Reader(body);
+  const version = r.readUint8();
+  const kind = r.readUint8() as CredentialKind;
+  const credential = r.readLongBytes().slice();
+  return { version, kind, credential };
+}
+
+/** Encode a HandshakeResponse body. Does NOT wrap in a frame. */
+export function encodeHandshakeResponse(resp: HandshakeResponse): Uint8Array {
+  const w = new Writer();
+  w.writeUint8(resp.status);
+  w.writeShortString(resp.message);
+  return w.toBytes();
+}
+
+export function decodeHandshakeResponse(body: Uint8Array): HandshakeResponse {
+  const r = new Reader(body);
+  const status = r.readUint8() as Status;
+  const message = r.readShortString();
+  return { status, message };
+}

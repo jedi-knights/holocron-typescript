@@ -1,0 +1,137 @@
+# holocron-typescript
+
+TypeScript SDK for the [Holocron](https://github.com/jedi-knights/holocron) message broker.
+
+![CI](https://github.com/jedi-knights/holocron-typescript/actions/workflows/ci.yml/badge.svg)
+![Maturity](https://img.shields.io/badge/maturity-pre--alpha-orange)
+![Node](https://img.shields.io/badge/node-20%2B-339933?logo=node.js&logoColor=white)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+
+> **Status:** Pre-alpha. This SDK is being built against the stable
+> [wire v1 contract](https://github.com/jedi-knights/holocron/blob/main/docs/wire-v1.md).
+> The first npm release will ship a synchronous `Client` with
+> `connect` / `publish` / `fetch` / `subscribe` / `highWater` /
+> `createTopic`, tested byte-for-byte against the shared
+> [`wire-v1-fixtures.json`](https://github.com/jedi-knights/holocron/blob/main/docs/wire-v1-fixtures.json)
+> fixture file. Consumer groups, idempotent producer, and
+> compression follow in subsequent releases.
+
+## Table of contents
+
+- [Overview](#overview)
+- [Features](#features)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Usage](#usage)
+- [Development](#development)
+- [Contributing](#contributing)
+- [License](#license)
+
+## Overview
+
+Holocron is a Go-native distributed log broker — append-only topics, per-partition strict ordering, replayable consumers, Raft replication. The reference Go SDK ships in the [main repository](https://github.com/jedi-knights/holocron).
+
+This repository is the **TypeScript client**. It mirrors the Python SDK in [`jedi-knights/holocron-python`](https://github.com/jedi-knights/holocron-python) and targets the same wire v1 contract — so a service rewriting from Python to TypeScript (or vice versa) sees the same semantics on the broker side.
+
+For an introduction to brokers, topics, and consumer groups, see [What is event-driven architecture?](https://github.com/jedi-knights/holocron/blob/main/docs/eda.md) in the broker repo.
+
+## Features
+
+What's shipped today (scaffold):
+
+- `HandshakeRequest` / `HandshakeResponse` encode/decode — byte-for-byte compatible with the Go `proto` package, pinned to the shared fixture file
+- Typed error hierarchy mapped from broker `Status` codes
+- `encodeFrame` / `decodeFrame` for the wire v1 framing (`opcode | u32-be body-length | body`)
+- Writer / Reader primitives for subsequent opcode encoders
+- Fixture-driven conformance test suite
+
+What's planned (tracking the [multi-model roadmap](https://github.com/jedi-knights/holocron/blob/main/docs/multimodel/roadmap.md)):
+
+- `Client.connect` / `publish` / `fetch` / `subscribe` / `highWater` / `createTopic` over TCP
+- `Producer.send` with per-record and batched variants
+- Default FNV-1a 32-bit partitioner (Go-compatible)
+- Consumer with per-partition offset tracking and rewind
+- Consumer groups with range-assignment rebalancing
+- TLS and mTLS transports
+- Isomorphic transport (WebSocket for browser targets, once the
+  broker's WS listener lands)
+- `holocron/mqtt` submodule for MQTT 5.0 via the broker's MQTT
+  wire adapter
+
+## Requirements
+
+- Node **20 or newer**
+- A running [Holocron broker](https://github.com/jedi-knights/holocron) once network transport lands
+
+## Installation
+
+From npm (after first release):
+
+```bash
+npm install holocron-sdk
+```
+
+The **npm package is `holocron-sdk`** (matching the Python SDK's PyPI name) but the **import root is `holocron-sdk`** — code reads the same across the Go, Python, and TypeScript SDKs:
+
+```typescript
+import { encodeHandshakeRequest, CredentialKind, WIRE_VERSION } from "holocron-sdk";
+```
+
+From source:
+
+```bash
+git clone https://github.com/jedi-knights/holocron-typescript.git
+cd holocron-typescript
+npm install
+npm run build
+```
+
+## Usage
+
+The network client is not yet shipped. Today the package exposes the wire-level primitives you need to drive a socket by hand:
+
+```typescript
+import {
+  encodeFrame,
+  encodeHandshakeRequest,
+  OpCode,
+  CredentialKind,
+  WIRE_VERSION,
+} from "holocron-sdk";
+
+const body = encodeHandshakeRequest({
+  version: WIRE_VERSION,
+  kind: CredentialKind.APIKey,
+  credential: new TextEncoder().encode("example-api-key"),
+});
+
+const frame = encodeFrame({ op: OpCode.Handshake, body });
+// socket.write(frame)
+```
+
+A full `Client` with `.connect()` / `.publish()` / `.fetch()` ships in the first release.
+
+## Development
+
+```bash
+npm install            # install deps
+npm run build          # tsc → dist/
+npm test               # vitest conformance + unit tests
+npm run typecheck      # tsc --noEmit
+npm run lint           # biome check
+npm run fixtures:refresh   # pull latest wire-v1-fixtures.json from main repo
+```
+
+The conformance tests load `test/fixtures/wire-v1-fixtures.json` and assert that every TS encoder's output matches the Go reference byte-for-byte. The fixture file is produced by `scripts/wire-capture` in the main repo; `npm run fixtures:refresh` downloads the current `main` copy. CI gates on no drift.
+
+## Contributing
+
+Issues and pull requests are welcome. Please read [`CONTRIBUTING.md`](CONTRIBUTING.md) before opening a PR. The short version:
+
+- One PR, one concern. Conventional Commits for the title and body.
+- Every new opcode encoder/decoder adds a fixture-pinned conformance test.
+- Match the Python SDK's semantics on anything a caller observes — behavioural parity is the contract.
+
+## License
+
+[MIT](LICENSE).
