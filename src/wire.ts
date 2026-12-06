@@ -539,3 +539,149 @@ export function decodeProduceResponse(body: Uint8Array): ProduceResponse {
   const offset = r.readInt64();
   return { offset };
 }
+
+// ----------------------------------------------------------------------------
+// FetchRequest
+// ----------------------------------------------------------------------------
+
+/**
+ * Compression codecs the client is willing to accept on a FetchResponse.
+ * Values match the Go `proto.Codec` byte constants. `None` means
+ * "send me raw records"; the broker is free to pick whichever
+ * compression it prefers within the set the client advertises.
+ *
+ * Only `None` ships in the TS SDK today; `LZ4` lands when the SDK
+ * grows a decoder. The byte value is reserved so an upgraded
+ * client stays wire-compatible with the broker's advertisement.
+ */
+export const Codec = {
+  None: 0x00,
+  LZ4: 0x01,
+} as const;
+export type Codec = (typeof Codec)[keyof typeof Codec];
+
+/**
+ * A bounded synchronous read from one topic partition.
+ *
+ * Body layout:
+ *   topic(u32-string) | partition(u32) | fromOffset(i64)
+ *   | maxRecords(u32) | maxWaitMs(u32) | acceptCodec(u8)
+ *
+ * `maxWaitMs` is a long-poll hint: the broker may hold the fetch
+ * for up to this many milliseconds if `fromOffset` is at the
+ * current high-water mark, giving the subscriber a chance to see
+ * new records without re-dialing.
+ */
+export interface FetchRequest {
+  readonly topic: string;
+  readonly partition: number;
+  readonly fromOffset: bigint;
+  readonly maxRecords: number;
+  readonly maxWaitMs: number;
+  readonly acceptCodec: Codec;
+}
+
+export function encodeFetchRequest(req: FetchRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.topic);
+  w.writeUint32(req.partition);
+  w.writeInt64(req.fromOffset);
+  w.writeUint32(req.maxRecords);
+  w.writeUint32(req.maxWaitMs);
+  w.writeUint8(req.acceptCodec);
+  return w.toBytes();
+}
+
+export function decodeFetchRequest(body: Uint8Array): FetchRequest {
+  const r = new Reader(body);
+  const topic = r.readLongString();
+  const partition = r.readUint32();
+  const fromOffset = r.readInt64();
+  const maxRecords = r.readUint32();
+  const maxWaitMs = r.readUint32();
+  const acceptCodec = r.readUint8() as Codec;
+  return { topic, partition, fromOffset, maxRecords, maxWaitMs, acceptCodec };
+}
+
+// ----------------------------------------------------------------------------
+// MetadataRequest / MetadataResponse
+// ----------------------------------------------------------------------------
+
+/**
+ * Ask the broker for topic metadata. Today the response carries
+ * only the partition count; broker-level additions (compaction
+ * flags, segment sizes) append fields at the end of the response
+ * per wire v1's forward-compat rule.
+ */
+export interface MetadataRequest {
+  readonly topic: string;
+}
+
+export function encodeMetadataRequest(req: MetadataRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.topic);
+  return w.toBytes();
+}
+
+export function decodeMetadataRequest(body: Uint8Array): MetadataRequest {
+  const r = new Reader(body);
+  return { topic: r.readLongString() };
+}
+
+/** Partition count for the queried topic. */
+export interface MetadataResponse {
+  readonly partitionCount: number;
+}
+
+export function encodeMetadataResponse(resp: MetadataResponse): Uint8Array {
+  const w = new Writer();
+  w.writeUint32(resp.partitionCount);
+  return w.toBytes();
+}
+
+export function decodeMetadataResponse(body: Uint8Array): MetadataResponse {
+  const r = new Reader(body);
+  return { partitionCount: r.readUint32() };
+}
+
+// ----------------------------------------------------------------------------
+// HighWaterRequest / HighWaterResponse
+// ----------------------------------------------------------------------------
+
+/**
+ * The highest offset currently durable in a partition. Consumers
+ * compare their position against this to compute lag.
+ */
+export interface HighWaterRequest {
+  readonly topic: string;
+  readonly partition: number;
+}
+
+export function encodeHighWaterRequest(req: HighWaterRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.topic);
+  w.writeUint32(req.partition);
+  return w.toBytes();
+}
+
+export function decodeHighWaterRequest(body: Uint8Array): HighWaterRequest {
+  const r = new Reader(body);
+  const topic = r.readLongString();
+  const partition = r.readUint32();
+  return { topic, partition };
+}
+
+export interface HighWaterResponse {
+  readonly highWater: bigint;
+}
+
+export function encodeHighWaterResponse(resp: HighWaterResponse): Uint8Array {
+  const w = new Writer();
+  w.writeInt64(resp.highWater);
+  return w.toBytes();
+}
+
+export function decodeHighWaterResponse(body: Uint8Array): HighWaterResponse {
+  const r = new Reader(body);
+  return { highWater: r.readInt64() };
+}

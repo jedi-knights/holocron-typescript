@@ -15,12 +15,23 @@
 
 import { describe, expect, it } from "vitest";
 import {
+  type Codec,
   type CredentialKind,
   WIRE_VERSION,
+  decodeFetchRequest,
   decodeHandshakeRequest,
+  decodeHighWaterRequest,
+  decodeHighWaterResponse,
+  decodeMetadataRequest,
+  decodeMetadataResponse,
   decodeProduceRequest,
   decodeProduceResponse,
+  encodeFetchRequest,
   encodeHandshakeRequest,
+  encodeHighWaterRequest,
+  encodeHighWaterResponse,
+  encodeMetadataRequest,
+  encodeMetadataResponse,
   encodeProduceRequest,
   encodeProduceResponse,
 } from "../src/wire.js";
@@ -156,6 +167,101 @@ describe("ProduceResponse conformance", () => {
   it("round-trips through decode", () => {
     const decoded = decodeProduceResponse(wantBytes);
     expect(decoded.offset).toBe(BigInt(fixture.struct.Offset as number));
+  });
+});
+
+describe("FetchRequest conformance", () => {
+  const fixture = requireFixture("FetchRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeFetchRequest({
+      topic: fixture.struct.Topic as string,
+      partition: fixture.struct.Partition as number,
+      fromOffset: BigInt(fixture.struct.FromOffset as number),
+      maxRecords: fixture.struct.MaxRecords as number,
+      maxWaitMs: fixture.struct.MaxWaitMs as number,
+      acceptCodec: fixture.struct.AcceptCodec as Codec,
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeFetchRequest(wantBytes);
+    expect(decoded.topic).toBe(fixture.struct.Topic);
+    expect(decoded.partition).toBe(fixture.struct.Partition);
+    expect(decoded.fromOffset).toBe(BigInt(fixture.struct.FromOffset as number));
+    expect(decoded.maxRecords).toBe(fixture.struct.MaxRecords);
+    expect(decoded.maxWaitMs).toBe(fixture.struct.MaxWaitMs);
+    expect(decoded.acceptCodec).toBe(fixture.struct.AcceptCodec);
+  });
+});
+
+describe("MetadataRequest conformance", () => {
+  const fixture = requireFixture("MetadataRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeMetadataRequest({ topic: fixture.struct.Topic as string });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeMetadataRequest(wantBytes);
+    expect(decoded.topic).toBe(fixture.struct.Topic);
+  });
+});
+
+describe("MetadataResponse conformance", () => {
+  const fixture = requireFixture("MetadataResponse");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeMetadataResponse({
+      partitionCount: fixture.struct.PartitionCount as number,
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeMetadataResponse(wantBytes);
+    expect(decoded.partitionCount).toBe(fixture.struct.PartitionCount);
+  });
+});
+
+describe("HighWaterRequest conformance", () => {
+  const fixture = requireFixture("HighWaterRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeHighWaterRequest({
+      topic: fixture.struct.Topic as string,
+      partition: fixture.struct.Partition as number,
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeHighWaterRequest(wantBytes);
+    expect(decoded.topic).toBe(fixture.struct.Topic);
+    expect(decoded.partition).toBe(fixture.struct.Partition);
+  });
+});
+
+describe("HighWaterResponse conformance", () => {
+  const fixture = requireFixture("HighWaterResponse");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeHighWaterResponse({
+      highWater: BigInt(fixture.struct.HighWater as number),
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeHighWaterResponse(wantBytes);
+    expect(decoded.highWater).toBe(BigInt(fixture.struct.HighWater as number));
   });
 });
 
