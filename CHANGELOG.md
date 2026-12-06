@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 5 (Client facade)
+
+- `Client` class in `src/client.ts` — the first user-facing SDK surface. Wraps a `Transport` + `Partitioner` so callers don't think about frames, opcodes, or the handshake.
+- `Client.connect({ host, port, credential?, partitioner? })` — static factory that dials a broker, runs the handshake, and returns a ready client. Defaults the partitioner to `DefaultPartitioner`.
+- `client.publish(topic, { key?, value?, timestampMs?, headers?, partition? })` → `{ topic, partition, offset }`. Accepts `string | Uint8Array` payloads with automatic UTF-8 encoding. Partition selection: explicit `partition` wins; else `DefaultPartitioner` picks via FNV-1a (keyed) or round-robin (keyless).
+- `client.metadata(topic)` → `{ partitionCount }`, cached for the lifetime of the client (wire v1 guarantees partition count is immutable per topic).
+- `client.highWater(topic, partition)` → `bigint` — the next offset the broker would assign; use to compute consumer lag.
+- `client.createTopic({ name, partitionCount?, retentionMs?, segmentBytes?, compacted? })` — sensible defaults for every optional field.
+- `client.close()` — closes the underlying transport. Idempotent.
+- In-process mock-broker tests cover: publish returns the assigned offset + same-key-same-partition consistency; explicit partition routing; metadata caching; `UnknownTopicError` mapping; `highWater` reflects published count; `createTopic` success + `TopicExistsError` mapping; custom Partitioner override.
+
 ### Added — slice 4 (TCP transport)
 
 - `Transport` interface + `TcpTransport` implementation in `src/transport.ts`.

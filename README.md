@@ -48,16 +48,17 @@ What's shipped today:
 - `CreateTopicRequest` encode/decode (response = bare Status byte via `readStatus`)
 - `DefaultPartitioner` — FNV-1a 32-bit over the key, Go-compatible; keyless records round-robin
 - `connectTcp` / `TcpTransport` — Node TCP transport with handshake, frame reassembly, and per-connection request serialisation
+- `Client` — user-facing SDK: `connect` / `publish` / `metadata` / `highWater` / `createTopic` / `close` with sensible defaults
 - `Writer` / `Reader` primitives: u8/u16/u32/i64, short/long strings, long opaque bytes
 - Typed error hierarchy mapped from broker `Status` codes
-- Fixture-driven conformance test suite (34 passing tests)
+- Fixture-driven conformance test suite (42 passing tests)
 
 What's planned (tracking the [multi-model roadmap](https://github.com/jedi-knights/holocron/blob/main/docs/multimodel/roadmap.md)):
 
-- `FetchResponse` encode/decode (deferred until a fixture is available in the main repo)
-- `Client.connect` / `publish` / `fetch` / `subscribe` / `highWater` / `createTopic` facade over the transport
-- `Producer.send` with per-record and batched variants
-- Consumer with per-partition offset tracking and rewind
+- `FetchResponse` encode/decode + `client.fetch` (deferred until a fixture is available in the main repo)
+- `client.subscribe` consumer-side API with per-partition offset tracking and rewind
+- Batched producer (`client.publishBatch` + linger window)
+- Consumer groups with range-assignment rebalancing
 - Consumer groups with range-assignment rebalancing
 - TLS and mTLS transports
 - Isomorphic transport (WebSocket for browser targets)
@@ -93,23 +94,37 @@ npm run build
 
 ## Usage
 
-The network client is not yet shipped. Today the package exposes the wire-level primitives you need to drive a socket by hand:
+Connect to a broker and publish:
 
 ```typescript
-import {
-  encodeFrame,
-  encodeHandshakeRequest,
-  OpCode,
-  CredentialKind,
-  WIRE_VERSION,
-} from "holocron-sdk";
+import { Client } from "holocron-sdk";
+
+const client = await Client.connect({ host: "127.0.0.1", port: 9092 });
+
+await client.createTopic({ name: "events", partitionCount: 4 });
+
+const r = await client.publish("events", {
+  key: "user-42",
+  value: JSON.stringify({ action: "login" }),
+});
+console.log(`produced at partition ${r.partition}, offset ${r.offset}`);
+
+const highWater = await client.highWater("events", r.partition);
+console.log(`high-water on partition ${r.partition}: ${highWater}`);
+
+await client.close();
+```
+
+For wire-level work (drive the socket yourself, build a custom transport, etc.) the package also exports every encode/decode function, the `Codec` / `Status` / `OpCode` enums, the `Writer` / `Reader` primitives, and `connectTcp` / `TcpTransport` directly:
+
+```typescript
+import { encodeFrame, encodeHandshakeRequest, OpCode, CredentialKind, WIRE_VERSION } from "holocron-sdk";
 
 const body = encodeHandshakeRequest({
   version: WIRE_VERSION,
   kind: CredentialKind.APIKey,
   credential: new TextEncoder().encode("example-api-key"),
 });
-
 const frame = encodeFrame({ op: OpCode.Handshake, body });
 // socket.write(frame)
 ```
