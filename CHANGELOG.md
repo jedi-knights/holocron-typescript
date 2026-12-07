@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 29 (fetchSegmentChunk)
+
+- `client.fetchSegmentChunk({ topic, partition, base, kind, offset, maxBytes })` — reads a byte range from one segment file. Pair `base` + `kind` to address the file (`SegmentKind.Log` = `.log` / record bytes; `SegmentKind.Idx` = `.idx` / sparse index); `(offset, maxBytes)` bounds the read. Returns up to `maxBytes`; a short response signals end-of-file at the segment's listed size (what `listSegments` reported). Used by backup / mirror tools to pull segment contents in self-consistent chunks.
+- `SegmentKind` exported as both a value and a type from the package root.
+- `FetchSegmentChunkRequest` / `FetchSegmentChunkResponse` encode/decode. Request body is `topic (u32-string) | partition (u32) | base (i64) | kind (u8) | offset (i64) | maxBytes (u32)`; response is `bytes (u32-length-prefixed opaque bytes)`.
+- Fixtures refreshed from the main repo (adds `FetchSegmentChunkRequest` and `FetchSegmentChunkResponse`).
+- Fixture-pinned conformance tests plus Client-level mock-broker tests covering a mid-file read and an EOF read.
+- **Closes wire v1 opcode coverage** — every opcode defined by the Holocron wire protocol is now implemented in the TS SDK.
+
 ### Added — slice 28 (listSegments)
 
 - `client.listSegments(topic, partition): Promise<readonly SegmentInfo[]>` — enumerates the on-disk segment manifest for a `(topic, partition)`. Segments are returned in ascending base-offset order; the highest-base entry is the broker's currently active segment. Each entry carries the `.log` / `.idx` sizes captured under the partition mutex, so backup / mirror tools can read a self-consistent prefix bounded by those sizes.

@@ -1064,6 +1064,88 @@ export function decodeDeleteGroupRequest(body: Uint8Array): DeleteGroupRequest {
 }
 
 // ----------------------------------------------------------------------------
+// FetchSegmentChunkRequest / FetchSegmentChunkResponse
+// ----------------------------------------------------------------------------
+
+/**
+ * Which file of a segment is being addressed in
+ * `FetchSegmentChunk`: the `.log` (record bytes) or the `.idx`
+ * (sparse index). Mapped to a single byte over the wire.
+ */
+export const SegmentKind = {
+  Log: 0,
+  Idx: 1,
+} as const;
+export type SegmentKind = (typeof SegmentKind)[keyof typeof SegmentKind];
+
+/**
+ * Read a byte range from one segment file. Pair `base` + `kind`
+ * to address the file; `(offset, maxBytes)` bounds the read.
+ * The broker returns up to `maxBytes`; fewer bytes signal
+ * end-of-file at the segment's listed size.
+ *
+ * Body layout:
+ *   topic(u32-string) | partition(u32) | base(i64)
+ *   | kind(u8) | offset(i64) | maxBytes(u32)
+ */
+export interface FetchSegmentChunkRequest {
+  readonly topic: string;
+  readonly partition: number;
+  readonly base: bigint;
+  readonly kind: SegmentKind;
+  readonly offset: bigint;
+  readonly maxBytes: number;
+}
+
+export function encodeFetchSegmentChunkRequest(req: FetchSegmentChunkRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.topic);
+  w.writeUint32(req.partition);
+  w.writeInt64(req.base);
+  w.writeUint8(req.kind);
+  w.writeInt64(req.offset);
+  w.writeUint32(req.maxBytes);
+  return w.toBytes();
+}
+
+export function decodeFetchSegmentChunkRequest(body: Uint8Array): FetchSegmentChunkRequest {
+  const r = new Reader(body);
+  const topic = r.readLongString();
+  const partition = r.readUint32();
+  const base = r.readInt64();
+  const kind = r.readUint8() as SegmentKind;
+  const offset = r.readInt64();
+  const maxBytes = r.readUint32();
+  return { topic, partition, base, kind, offset, maxBytes };
+}
+
+/**
+ * The requested byte range. A `bytes.length < maxBytes` response
+ * signals end-of-file at the segment's listed size.
+ *
+ * Body layout: `bytes(u32-length-prefixed opaque bytes)`
+ */
+export interface FetchSegmentChunkResponse {
+  readonly bytes: Uint8Array;
+}
+
+export function encodeFetchSegmentChunkResponse(resp: FetchSegmentChunkResponse): Uint8Array {
+  const w = new Writer();
+  w.writeLongBytes(resp.bytes);
+  return w.toBytes();
+}
+
+export function decodeFetchSegmentChunkResponse(body: Uint8Array): FetchSegmentChunkResponse {
+  const r = new Reader(body);
+  // Copy into a fresh buffer so callers don't hold a view into the
+  // response's wire frame.
+  const view = r.readLongBytes();
+  const bytes = new Uint8Array(view.length);
+  bytes.set(view);
+  return { bytes };
+}
+
+// ----------------------------------------------------------------------------
 // ListSegmentsRequest / ListSegmentsResponse
 // ----------------------------------------------------------------------------
 
