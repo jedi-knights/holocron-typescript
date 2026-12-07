@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 16 (LZ4 FetchResponse decode)
+
+- `decodeFetchResponse` now accepts `codec=LZ4`. The wire layout the broker emits is `[codec=1][uncompressedLen u32][compressed bytes]`; the compressed body inflates to the same `count(u32) + framed records` payload as `codec=None` and the rest of the pipeline is unchanged.
+- Hand-rolled LZ4 block decoder in `src/lz4.ts` — zero dependencies, ~100 LOC, handles 255-chain length extensions, byte-by-byte match copy (so run-length patterns with `offset < matchLen` decode correctly), and boundary checks on every read.
+- Callers opt in by passing `acceptCodec: Codec.LZ4` on `client.fetch` — the SDK already carried that field on `FetchOptions`, this slice makes it functional.
+- New `FetchResponse_LZ4` fixture refreshed from the main repo pins the decoder byte-for-byte against the Go reference.
+- Tests cover: the new conformance fixture, literals-only block, 15+ literal-length chain extension, decoded-size mismatch, and a match-offset-before-start-of-output rejection.
+
 ### Added — slice 15 (session.consume iterator)
 
 - `session.consume({ handler, batchSize?, maxWaitMs?, stopAtHighWater?, signal? })` — one-shot fetch + commit loop on top of `ConsumerGroupSession`. Invokes the handler once per record, sequentially, across the current `session.assignments`; commits after each handler resolves successfully.

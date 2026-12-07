@@ -47,7 +47,7 @@ What's shipped today:
 - `HighWaterRequest` / `HighWaterResponse` for per-partition lag queries
 - `CreateTopicRequest` encode/decode (response = bare Status byte via `readStatus`)
 - `DefaultPartitioner` — FNV-1a 32-bit over the key, Go-compatible; keyless records round-robin
-- `FetchResponse` encode/decode (codec=None) with CRC32C-framed records
+- `FetchResponse` encode (codec=None) + decode (codec=None or LZ4) with CRC32C-framed records
 - `ProduceBatchRequest` / `ProduceBatchResponse` encode/decode
 - `crc32c` (Castagnoli, Go-compatible)
 - `connectTcp` / `connectTls` / `TcpTransport` — Node TCP + TLS transports with handshake, frame reassembly, and per-connection request serialisation
@@ -58,13 +58,10 @@ What's shipped today:
 - Producer linger (`lingerMs` on `Client.connect` — individual `publish` calls coalesce into a single `publishBatch` within the window)
 - Typed error hierarchy mapped from broker `Status` codes
 - `ConsumerGroupSession` — tracks `(memberID, generation, assignments)` with a background heartbeat loop and auto-rejoin on rebalance; exposes `onRebalance`, group-prefilled `commit`, a `consume({ handler })` one-shot fetch + commit iterator, and `close` that leaves cleanly
-- Fixture-driven conformance test suite (103 passing tests)
+- Fixture-driven conformance test suite (109 passing tests)
 
 What's planned (tracking the [multi-model roadmap](https://github.com/jedi-knights/holocron/blob/main/docs/multimodel/roadmap.md)):
 
-- LZ4 codec support on FetchResponse
-- Consumer groups with range-assignment rebalancing
-- TLS and mTLS transports
 - Isomorphic transport (WebSocket for browser targets)
 - `holocron/mqtt` submodule for MQTT 5.0 via the broker's MQTT wire adapter
 

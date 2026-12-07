@@ -359,6 +359,29 @@ describe("FetchResponse conformance", () => {
   });
 });
 
+describe("FetchResponse_LZ4 conformance", () => {
+  const fixture = requireFixture("FetchResponse_LZ4");
+  const wantBytes = fromHex(fixture.hex);
+  const recs = fixture.struct.Records as readonly FixtureWireRecord[];
+
+  it("decodes the LZ4-compressed payload to the reference records", () => {
+    const decoded = decodeFetchResponse(wantBytes);
+    expect(decoded.codec).toBe(fixture.struct.Codec);
+    expect(decoded.records).toHaveLength(recs.length);
+    for (let i = 0; i < recs.length; i++) {
+      const got = decoded.records[i];
+      const want = recs[i];
+      if (want === undefined || got === undefined) {
+        throw new Error(`missing record at index ${i}`);
+      }
+      expect(got.offset).toBe(BigInt(want.Offset));
+      expect(got.timestamp).toBe(BigInt(want.Timestamp));
+      expect(toHex(got.key)).toBe(toHex(base64Decode(want.Key_b64)));
+      expect(toHex(got.value)).toBe(toHex(base64Decode(want.Value_b64)));
+    }
+  });
+});
+
 describe("ProduceBatchRequest conformance", () => {
   const fixture = requireFixture("ProduceBatchRequest");
   const wantBytes = fromHex(fixture.hex);
