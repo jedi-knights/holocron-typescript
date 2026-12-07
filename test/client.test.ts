@@ -37,6 +37,7 @@ import {
   decodeProduceBatchRequest,
   decodeProduceRequest,
   decodeUpdateTopicConfigRequest,
+  encodeClusterStatusResponse,
   encodeDescribeGroupResponse,
   encodeFetchResponse,
   encodeFrame,
@@ -97,6 +98,13 @@ class MockBroker {
   >();
   /** Test-only topic-config observations — last-wins per topic. */
   readonly topicConfigUpdates = new Map<string, { retentionMs: bigint; segmentBytes: bigint }>();
+  /** Test-only Raft view returned by ClusterStatus. */
+  clusterStatus: {
+    nodeID: string;
+    isLeader: boolean;
+    leaderID: string;
+    leaderAddr: string;
+  } = { nodeID: "node-mock", isLeader: true, leaderID: "node-mock", leaderAddr: "127.0.0.1:9094" };
   /**
    * Install a canned HeartbeatResponse — subsequent heartbeats
    * return this value (default: rebalanceNeeded=false).
@@ -374,6 +382,11 @@ class MockBroker {
       sock.write(encodeFrame({ op: OpCode.CreateTopic, body: new Uint8Array([Status.OK]) }));
       return;
     }
+    if (frame.op === OpCode.ClusterStatus) {
+      const body = new Uint8Array([Status.OK, ...encodeClusterStatusResponse(this.clusterStatus)]);
+      sock.write(encodeFrame({ op: OpCode.ClusterStatus, body }));
+      return;
+    }
     if (frame.op === OpCode.UpdateTopicConfig) {
       const req = decodeUpdateTopicConfigRequest(frame.body);
       if (!this.existingTopics.has(req.name)) {
@@ -559,6 +572,34 @@ describe("Client", () => {
     broker.setTopic("already", 1);
     client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
     await expect(client.createTopic({ name: "already" })).rejects.toBeInstanceOf(TopicExistsError);
+  });
+
+  it("clusterStatus returns the broker's Raft leader view", async () => {
+    broker.clusterStatus = {
+      nodeID: "node-2",
+      isLeader: false,
+      leaderID: "node-1",
+      leaderAddr: "10.0.0.1:9094",
+    };
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const got = await client.clusterStatus();
+    expect(got.nodeID).toBe("node-2");
+    expect(got.isLeader).toBe(false);
+    expect(got.leaderID).toBe("node-1");
+    expect(got.leaderAddr).toBe("10.0.0.1:9094");
+  });
+
+  it("clusterStatus carries through the self-leader case", async () => {
+    broker.clusterStatus = {
+      nodeID: "node-1",
+      isLeader: true,
+      leaderID: "node-1",
+      leaderAddr: "10.0.0.1:9094",
+    };
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const got = await client.clusterStatus();
+    expect(got.isLeader).toBe(true);
+    expect(got.nodeID).toBe(got.leaderID);
   });
 
   it("updateTopicConfig tunes retention and segment size on an existing topic", async () => {

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 25 (clusterStatus)
+
+- `client.clusterStatus(): Promise<ClusterStatusResponse>` — asks the responding broker for its Raft leader view. Returns the broker's `nodeID`, whether it currently holds leadership, and the `leaderID` + `leaderAddr` it last observed (both may be empty during an election). Each broker answers from its own perspective — hitting different brokers can produce different views mid-election.
+- `ClusterStatusRequest` / `ClusterStatusResponse` encode/decode. Request body is empty; response is `nodeID (u32-string) | isLeader (u8) | leaderID (u32-string) | leaderAddr (u32-string)`.
+- `ClusterStatusRequest` / `ClusterStatusResponse` types exported from the package root.
+- Fixtures refreshed from the main repo (adds `ClusterStatusRequest` and `ClusterStatusResponse`).
+- Fixture-pinned conformance tests plus Client-level mock-broker tests covering the follower and self-leader cases.
+
 ### Added — slice 24 (updateTopicConfig)
 
 - `client.updateTopicConfig({ name, retentionMs, segmentBytes })` — tunes a topic's retention and segment-size settings without recreating it. `partitionCount` is intentionally not modifiable (changing it would break per-partition ordering invariants for already-produced records). Pass `0n` on either knob to revert to the broker's default.

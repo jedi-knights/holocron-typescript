@@ -16,6 +16,7 @@ import { DefaultPartitioner, type Partitioner } from "./partitioner.js";
 import type { Header, PartitionRef, Record } from "./record.js";
 import { type TlsTransportOptions, type Transport, connectTcp, connectTls } from "./transport.js";
 import {
+  type ClusterStatusResponse,
   Codec,
   type CreateTopicRequest,
   type DescribeGroupResponse,
@@ -27,6 +28,7 @@ import {
   OpCode,
   type TopicConfig,
   type WireRecord,
+  decodeClusterStatusResponse,
   decodeDescribeGroupResponse,
   decodeFetchResponse,
   decodeHeartbeatResponse,
@@ -38,6 +40,7 @@ import {
   decodeMetadataResponse,
   decodeProduceBatchResponse,
   decodeProduceResponse,
+  encodeClusterStatusRequest,
   encodeCommitRequest,
   encodeCreateTopicRequest,
   encodeDeleteGroupRequest,
@@ -703,6 +706,22 @@ export class Client {
     const body = encodeUpdateTopicConfigRequest(spec);
     const resp = await this.call({ op: OpCode.UpdateTopicConfig, body });
     readStatus(resp.body);
+  }
+
+  /**
+   * Ask the broker for its Raft leader view. Returns the responding
+   * broker's `nodeID`, whether it currently holds leadership, and
+   * the leader it last observed (`leaderID` + `leaderAddr` — both
+   * may be empty during an election or when the broker is not part
+   * of a cluster). Each broker answers from its own perspective —
+   * hitting different brokers can produce different views during
+   * elections.
+   */
+  async clusterStatus(): Promise<ClusterStatusResponse> {
+    const body = encodeClusterStatusRequest();
+    const resp = await this.call({ op: OpCode.ClusterStatus, body });
+    const { rest } = readStatus(resp.body);
+    return decodeClusterStatusResponse(rest);
   }
 
   /**
