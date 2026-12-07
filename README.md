@@ -57,11 +57,12 @@ What's shipped today:
 - Idempotent producer (`idempotent: true` on `Client.connect` — broker-side dedup via per-partition sequence headers)
 - Producer linger (`lingerMs` on `Client.connect` — individual `publish` calls coalesce into a single `publishBatch` within the window)
 - Typed error hierarchy mapped from broker `Status` codes
-- Fixture-driven conformance test suite (93 passing tests)
+- `ConsumerGroupSession` — tracks `(memberID, generation, assignments)` with a background heartbeat loop and auto-rejoin on rebalance; exposes `onRebalance`, group-prefilled `commit`, and `close` that leaves cleanly
+- Fixture-driven conformance test suite (98 passing tests)
 
 What's planned (tracking the [multi-model roadmap](https://github.com/jedi-knights/holocron/blob/main/docs/multimodel/roadmap.md)):
 
-- High-level consumer-group facade (heartbeat loop + rebalance-triggered rejoin on top of the shipped `joinGroup` / `heartbeat` / `leaveGroup` wire ops)
+- One-shot `session.consume({ handler })` iterator that runs fetch + commit on top of the session
 - LZ4 codec support on FetchResponse
 - Consumer groups with range-assignment rebalancing
 - TLS and mTLS transports
@@ -134,6 +135,37 @@ for await (const rec of client.subscribe("events", batch.partition, {
 }
 
 await client.close();
+```
+
+### Consumer groups
+
+```typescript
+import { Client, ConsumerGroupSession } from "holocron-sdk";
+
+const client = await Client.connect({ host: "127.0.0.1", port: 9092 });
+
+const session = await ConsumerGroupSession.start(client, {
+  group: "analytics",
+  topics: ["events"],
+});
+
+session.onRebalance((assignments) => {
+  console.log("new assignments:", assignments);
+});
+
+// Drive your own fetch loop against session.assignments. Commit
+// via session.commit so the group name is pre-filled.
+for (const a of session.assignments) {
+  const result = await client.fetch(a.topic, a.partition, {
+    fromOffset: a.committedOffset === -1n ? 0n : a.committedOffset + 1n,
+  });
+  for (const rec of result.records) {
+    // ... handle rec ...
+    await session.commit(a.topic, a.partition, rec.offset);
+  }
+}
+
+await session.close(); // leaves the group + stops the heartbeat loop
 ```
 
 ### TLS

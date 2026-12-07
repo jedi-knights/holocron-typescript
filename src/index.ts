@@ -49,6 +49,9 @@ export type {
 } from "./client.js";
 export { Client } from "./client.js";
 
+export type { ConsumerGroupSessionOptions, RebalanceHandler } from "./consumer-group.js";
+export { ConsumerGroupSession } from "./consumer-group.js";
+
 export type {
   AssignmentEntry,
   CommitRequest,
