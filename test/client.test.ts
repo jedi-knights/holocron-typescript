@@ -22,6 +22,7 @@ import {
   Writer,
   decodeCommitRequest,
   decodeCreateTopicRequest,
+  decodeDeleteTopicRequest,
   decodeFetchRequest,
   decodeFrame,
   decodeHandshakeRequest,
@@ -314,6 +315,19 @@ class MockBroker {
       sock.write(encodeFrame({ op: OpCode.CreateTopic, body: new Uint8Array([Status.OK]) }));
       return;
     }
+    if (frame.op === OpCode.DeleteTopic) {
+      const req = decodeDeleteTopicRequest(frame.body);
+      if (!this.existingTopics.has(req.name)) {
+        sock.write(
+          encodeFrame({ op: OpCode.DeleteTopic, body: errBody(Status.UnknownTopic, req.name) }),
+        );
+        return;
+      }
+      this.existingTopics.delete(req.name);
+      this.partitionCounts.delete(req.name);
+      sock.write(encodeFrame({ op: OpCode.DeleteTopic, body: new Uint8Array([Status.OK]) }));
+      return;
+    }
     if (frame.op === OpCode.ListTopics) {
       const topics = [...this.existingTopics].map((name) => ({
         name,
@@ -415,6 +429,20 @@ describe("Client", () => {
     broker.setTopic("already", 1);
     client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
     await expect(client.createTopic({ name: "already" })).rejects.toBeInstanceOf(TopicExistsError);
+  });
+
+  it("deleteTopic removes a topic so subsequent listTopics omits it", async () => {
+    broker.setTopic("events", 4);
+    broker.setTopic("audit", 1);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await client.deleteTopic("audit");
+    const topics = await client.listTopics();
+    expect(topics.map((t) => t.name).sort()).toEqual(["events"]);
+  });
+
+  it("deleteTopic surfaces UnknownTopicError on a missing topic", async () => {
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await expect(client.deleteTopic("ghost")).rejects.toBeInstanceOf(UnknownTopicError);
   });
 
   it("listTopics returns every known topic with its partition count", async () => {

@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 19 (deleteTopic)
+
+- `client.deleteTopic(name)` — irreversible removal of a topic and every record on it. Throws `UnknownTopicError` when the topic doesn't exist, `UnauthorizedError` / `ForbiddenError` on principal-scoped failures.
+- `DeleteTopicRequest` encode/decode. Body is a single `u32-string` topic name; response is a bare Status byte via the frame layer.
+- Fixtures refreshed from the main repo (adds `DeleteTopicRequest`).
+- Fixture-pinned conformance test plus Client-level mock-broker tests covering the happy path and the UnknownTopic rejection.
+
 ### Added — slice 18 (listTopics)
 
 - `client.listTopics(): Promise<readonly TopicConfig[]>` — discovery op that returns every topic the broker knows about. Order is unspecified. The caller sees only topics its principal is allowed to see (operator principals see every topic; tenant principals see their own topics plus unowned topics).
