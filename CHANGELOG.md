@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 24 (updateTopicConfig)
+
+- `client.updateTopicConfig({ name, retentionMs, segmentBytes })` — tunes a topic's retention and segment-size settings without recreating it. `partitionCount` is intentionally not modifiable (changing it would break per-partition ordering invariants for already-produced records). Pass `0n` on either knob to revert to the broker's default.
+- `UpdateTopicConfigRequest` encode/decode. Body is `name (u32-string) | retentionMs (i64) | segmentBytes (i64)`; response is a bare Status byte via the frame layer.
+- Fixtures refreshed from the main repo (adds `UpdateTopicConfigRequest`).
+- Fixture-pinned conformance test plus Client-level mock-broker tests covering the happy path and the `UnknownTopic` rejection.
+- Completes wire v1 admin CRUD coverage — `create` / `update` / `delete` / `list` for topics; `list` / `describe` / `delete` / `listOffsets` for groups.
+
 ### Added — slice 23 (listGroupOffsets)
 
 - `client.listGroupOffsets(group): Promise<readonly GroupOffsetEntry[]>` — enumerate a consumer group's committed cursor across every `(topic, partition)` it has touched. Each entry also carries the partition's current high-water, so operators can derive `lag = highWater - committed` without a second round-trip.

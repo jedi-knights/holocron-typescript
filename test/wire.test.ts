@@ -46,6 +46,7 @@ import {
   decodeProduceBatchResponse,
   decodeProduceRequest,
   decodeProduceResponse,
+  decodeUpdateTopicConfigRequest,
   encodeCommitRequest,
   encodeCreateTopicRequest,
   encodeDeleteGroupRequest,
@@ -74,6 +75,7 @@ import {
   encodeProduceBatchResponse,
   encodeProduceRequest,
   encodeProduceResponse,
+  encodeUpdateTopicConfigRequest,
 } from "../src/wire.js";
 import fixtures from "./fixtures/wire-v1-fixtures.json" with { type: "json" };
 
@@ -357,6 +359,27 @@ describe("DeleteGroupRequest conformance", () => {
   it("round-trips through decode", () => {
     const decoded = decodeDeleteGroupRequest(wantBytes);
     expect(decoded.group).toBe(fixture.struct.Group);
+  });
+});
+
+describe("UpdateTopicConfigRequest conformance", () => {
+  const fixture = requireFixture("UpdateTopicConfigRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeUpdateTopicConfigRequest({
+      name: fixture.struct.Name as string,
+      retentionMs: BigInt(fixture.struct.RetentionMs as number),
+      segmentBytes: BigInt(fixture.struct.SegmentBytes as number),
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeUpdateTopicConfigRequest(wantBytes);
+    expect(decoded.name).toBe(fixture.struct.Name);
+    expect(decoded.retentionMs).toBe(BigInt(fixture.struct.RetentionMs as number));
+    expect(decoded.segmentBytes).toBe(BigInt(fixture.struct.SegmentBytes as number));
   });
 });
 

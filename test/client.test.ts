@@ -36,6 +36,7 @@ import {
   decodeMetadataRequest,
   decodeProduceBatchRequest,
   decodeProduceRequest,
+  decodeUpdateTopicConfigRequest,
   encodeDescribeGroupResponse,
   encodeFetchResponse,
   encodeFrame,
@@ -94,6 +95,8 @@ class MockBroker {
     string,
     readonly { topic: string; partition: number; committed: bigint; highWater: bigint }[]
   >();
+  /** Test-only topic-config observations — last-wins per topic. */
+  readonly topicConfigUpdates = new Map<string, { retentionMs: bigint; segmentBytes: bigint }>();
   /**
    * Install a canned HeartbeatResponse — subsequent heartbeats
    * return this value (default: rebalanceNeeded=false).
@@ -371,6 +374,24 @@ class MockBroker {
       sock.write(encodeFrame({ op: OpCode.CreateTopic, body: new Uint8Array([Status.OK]) }));
       return;
     }
+    if (frame.op === OpCode.UpdateTopicConfig) {
+      const req = decodeUpdateTopicConfigRequest(frame.body);
+      if (!this.existingTopics.has(req.name)) {
+        sock.write(
+          encodeFrame({
+            op: OpCode.UpdateTopicConfig,
+            body: errBody(Status.UnknownTopic, req.name),
+          }),
+        );
+        return;
+      }
+      this.topicConfigUpdates.set(req.name, {
+        retentionMs: req.retentionMs,
+        segmentBytes: req.segmentBytes,
+      });
+      sock.write(encodeFrame({ op: OpCode.UpdateTopicConfig, body: new Uint8Array([Status.OK]) }));
+      return;
+    }
     if (frame.op === OpCode.DeleteTopic) {
       const req = decodeDeleteTopicRequest(frame.body);
       if (!this.existingTopics.has(req.name)) {
@@ -538,6 +559,26 @@ describe("Client", () => {
     broker.setTopic("already", 1);
     client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
     await expect(client.createTopic({ name: "already" })).rejects.toBeInstanceOf(TopicExistsError);
+  });
+
+  it("updateTopicConfig tunes retention and segment size on an existing topic", async () => {
+    broker.setTopic("events", 4);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await client.updateTopicConfig({
+      name: "events",
+      retentionMs: 14n * 24n * 60n * 60n * 1000n,
+      segmentBytes: 256n * 1024n * 1024n,
+    });
+    const applied = broker.topicConfigUpdates.get("events");
+    expect(applied?.retentionMs).toBe(14n * 24n * 60n * 60n * 1000n);
+    expect(applied?.segmentBytes).toBe(256n * 1024n * 1024n);
+  });
+
+  it("updateTopicConfig surfaces UnknownTopicError on a missing topic", async () => {
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await expect(
+      client.updateTopicConfig({ name: "ghost", retentionMs: 0n, segmentBytes: 0n }),
+    ).rejects.toBeInstanceOf(UnknownTopicError);
   });
 
   it("deleteTopic removes a topic so subsequent listTopics omits it", async () => {
