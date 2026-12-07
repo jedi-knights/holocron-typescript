@@ -10,17 +10,20 @@ import * as net from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Client } from "../src/client.js";
 import { ConsumerGroupSession } from "../src/consumer-group.js";
+import type { WireRecord } from "../src/wire.js";
 import {
   Codec,
   OpCode,
   Status,
   Writer,
   decodeCommitRequest,
+  decodeFetchRequest,
   decodeFrame,
   decodeHandshakeRequest,
   decodeHeartbeatRequest,
   decodeJoinGroupRequest,
   decodeLeaveGroupRequest,
+  encodeFetchResponse,
   encodeFrame,
   encodeHandshakeResponse,
   encodeHeartbeatResponse,
@@ -54,6 +57,10 @@ class MockGroupBroker {
    * the next join (otherwise it fabricates from `partitionCounts`).
    */
   nextAssignments: readonly Assignment[] | null = null;
+  /** Per-partition record store. Key `topic#partition` → records. */
+  private readonly records = new Map<string, WireRecord[]>();
+  /** Fetch observations. */
+  readonly fetches: Array<{ topic: string; partition: number; fromOffset: bigint }> = [];
 
   constructor() {
     this.server = net.createServer((sock) => this.onConnection(sock));
@@ -78,6 +85,18 @@ class MockGroupBroker {
 
   setTopic(name: string, partitionCount: number): void {
     this.partitionCounts.set(name, partitionCount);
+  }
+
+  /** Seed a partition with records so the next Fetch returns them. */
+  setRecords(topic: string, partition: number, values: readonly string[]): void {
+    const recs: WireRecord[] = values.map((v, i) => ({
+      offset: BigInt(i),
+      timestamp: 0n,
+      key: new Uint8Array(),
+      value: new TextEncoder().encode(v),
+      headers: [],
+    }));
+    this.records.set(`${topic}#${partition}`, recs);
   }
 
   async stop(): Promise<void> {
@@ -177,6 +196,24 @@ class MockGroupBroker {
         offset: req.offset,
       });
       sock.write(encodeFrame({ op: OpCode.Commit, body: new Uint8Array([Status.OK]) }));
+      return;
+    }
+    if (frame.op === OpCode.Fetch) {
+      const req = decodeFetchRequest(frame.body);
+      this.fetches.push({
+        topic: req.topic,
+        partition: req.partition,
+        fromOffset: req.fromOffset,
+      });
+      const key = `${req.topic}#${req.partition}`;
+      const all = this.records.get(key) ?? [];
+      const from = Number(req.fromOffset);
+      const slice = all.slice(from, from + req.maxRecords);
+      const body = new Uint8Array([
+        Status.OK,
+        ...encodeFetchResponse({ codec: Codec.None, records: slice }),
+      ]);
+      sock.write(encodeFrame({ op: OpCode.Fetch, body }));
       return;
     }
     // Drain any other op we don't model with a bare OK — useful so
@@ -306,5 +343,133 @@ describe("ConsumerGroupSession", () => {
     await session.close();
     await session.close(); // second call must not throw
     session = null;
+  });
+
+  it("consume() calls handler per record and commits after each", async () => {
+    broker.setTopic("events", 2);
+    broker.setRecords("events", 0, ["a", "b", "c"]);
+    broker.setRecords("events", 1, ["x", "y"]);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    session = await ConsumerGroupSession.start(client, {
+      group: "analytics",
+      topics: ["events"],
+      heartbeatMaxWaitMs: 50,
+    });
+    const seen: Array<{ partition: number; value: string }> = [];
+    await session.consume({
+      handler: (rec, ctx) => {
+        seen.push({ partition: ctx.partition, value: new TextDecoder().decode(rec.value) });
+      },
+      stopAtHighWater: true,
+      maxWaitMs: 10,
+    });
+    expect(seen).toHaveLength(5);
+    // Partition 0 records arrive in order.
+    expect(seen.filter((s) => s.partition === 0).map((s) => s.value)).toEqual(["a", "b", "c"]);
+    expect(seen.filter((s) => s.partition === 1).map((s) => s.value)).toEqual(["x", "y"]);
+    // Commits happened for every record, with offsets matching.
+    const p0commits = broker.commits.filter((c) => c.partition === 0).map((c) => c.offset);
+    const p1commits = broker.commits.filter((c) => c.partition === 1).map((c) => c.offset);
+    expect(p0commits).toEqual([0n, 1n, 2n]);
+    expect(p1commits).toEqual([0n, 1n]);
+  });
+
+  it("consume() stops on handler throw and does NOT commit the throwing record", async () => {
+    broker.setTopic("events", 1);
+    broker.setRecords("events", 0, ["ok", "boom", "never"]);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    session = await ConsumerGroupSession.start(client, {
+      group: "analytics",
+      topics: ["events"],
+      heartbeatMaxWaitMs: 50,
+    });
+    const seen: string[] = [];
+    await expect(
+      session.consume({
+        handler: (rec) => {
+          const v = new TextDecoder().decode(rec.value);
+          seen.push(v);
+          if (v === "boom") {
+            throw new Error("handler blew up");
+          }
+        },
+        stopAtHighWater: true,
+        maxWaitMs: 10,
+      }),
+    ).rejects.toThrow("handler blew up");
+    // Handler saw up to and including the thrower; the next record was skipped.
+    expect(seen).toEqual(["ok", "boom"]);
+    // Only the first record committed. The thrower rolls back.
+    const offsets = broker.commits.filter((c) => c.partition === 0).map((c) => c.offset);
+    expect(offsets).toEqual([0n]);
+  });
+
+  it("consume() with stopAtHighWater exits cleanly on an empty pass", async () => {
+    broker.setTopic("events", 1);
+    // No records seeded — fetches return empty.
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    session = await ConsumerGroupSession.start(client, {
+      group: "analytics",
+      topics: ["events"],
+      heartbeatMaxWaitMs: 50,
+    });
+    const seen: WireRecord[] = [];
+    await session.consume({
+      handler: (rec) => {
+        seen.push(rec);
+      },
+      stopAtHighWater: true,
+      maxWaitMs: 10,
+    });
+    expect(seen).toHaveLength(0);
+  });
+
+  it("consume() exits when the AbortSignal is aborted", async () => {
+    broker.setTopic("events", 1);
+    broker.setRecords("events", 0, ["a", "b", "c"]);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    session = await ConsumerGroupSession.start(client, {
+      group: "analytics",
+      topics: ["events"],
+      heartbeatMaxWaitMs: 50,
+    });
+    const controller = new AbortController();
+    const seen: string[] = [];
+    await session.consume({
+      handler: (rec) => {
+        seen.push(new TextDecoder().decode(rec.value));
+        if (seen.length === 1) {
+          controller.abort();
+        }
+      },
+      maxWaitMs: 10,
+      signal: controller.signal,
+    });
+    // Handler fired once, abort kicked in before the second record.
+    expect(seen).toEqual(["a"]);
+  });
+
+  it("consume() uses committedOffset + 1 as the starting offset", async () => {
+    broker.setTopic("events", 1);
+    broker.setRecords("events", 0, ["a", "b", "c", "d"]);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    // Rig the join to hand back a resume cursor at offset 2.
+    broker.nextAssignments = [{ topic: "events", partition: 0, committedOffset: 1n }];
+    session = await ConsumerGroupSession.start(client, {
+      group: "analytics",
+      topics: ["events"],
+      heartbeatMaxWaitMs: 50,
+    });
+    const seen: string[] = [];
+    await session.consume({
+      handler: (rec) => {
+        seen.push(new TextDecoder().decode(rec.value));
+      },
+      stopAtHighWater: true,
+      maxWaitMs: 10,
+    });
+    expect(seen).toEqual(["c", "d"]);
+    // First fetch asked for fromOffset=2.
+    expect(broker.fetches[0]?.fromOffset).toBe(2n);
   });
 });
