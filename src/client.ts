@@ -22,11 +22,13 @@ import {
   type HeartbeatResponse,
   type JoinGroupResponse,
   OpCode,
+  type TopicConfig,
   type WireRecord,
   decodeFetchResponse,
   decodeHeartbeatResponse,
   decodeHighWaterResponse,
   decodeJoinGroupResponse,
+  decodeListTopicsResponse,
   decodeMetadataResponse,
   decodeProduceBatchResponse,
   decodeProduceResponse,
@@ -37,6 +39,7 @@ import {
   encodeHighWaterRequest,
   encodeJoinGroupRequest,
   encodeLeaveGroupRequest,
+  encodeListTopicsRequest,
   encodeMetadataRequest,
   encodeProduceBatchRequest,
   encodeProduceRequest,
@@ -657,6 +660,21 @@ export class Client {
     const resp = await this.call({ op: OpCode.CreateTopic, body });
     // Response is just a status byte — readStatus throws on non-OK.
     readStatus(resp.body);
+  }
+
+  /**
+   * List every topic the broker knows about. Returns each topic's
+   * full `TopicConfig` (name, partition count, retention, segment
+   * size, account). Order is unspecified. The caller sees only
+   * topics its principal is allowed to see — operator principals
+   * (empty account) see every topic; tenant principals see their
+   * own topics plus unowned topics.
+   */
+  async listTopics(): Promise<readonly TopicConfig[]> {
+    const body = encodeListTopicsRequest();
+    const resp = await this.call({ op: OpCode.ListTopics, body });
+    const { rest } = readStatus(resp.body);
+    return decodeListTopicsResponse(rest).topics;
   }
 
   /**

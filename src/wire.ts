@@ -964,6 +964,84 @@ export function decodeLeaveGroupRequest(body: Uint8Array): LeaveGroupRequest {
 }
 
 // ----------------------------------------------------------------------------
+// ListTopicsRequest / ListTopicsResponse
+// ----------------------------------------------------------------------------
+
+/**
+ * One topic's registry entry as the broker returns it from
+ * `ListTopics`. `account` is the tenant stamped by the broker at
+ * CreateTopic time from the creating Principal's
+ * `holocron.account` claim; clients cannot set it directly. An
+ * empty string means the topic is unowned — visible only to
+ * operator (empty-account) principals. The `Compacted` flag on the
+ * Go `TopicConfig` is NOT on this wire by design.
+ */
+export interface TopicConfig {
+  readonly name: string;
+  readonly partitionCount: number;
+  readonly retentionMs: bigint;
+  readonly segmentBytes: bigint;
+  readonly account: string;
+}
+
+/**
+ * List every topic the broker knows about. The request body is
+ * empty — no filters are supported by the broker today.
+ */
+export interface ListTopicsRequest {
+  readonly _marker?: never;
+}
+
+export function encodeListTopicsRequest(_req: ListTopicsRequest = {}): Uint8Array {
+  return new Uint8Array(0);
+}
+
+export function decodeListTopicsRequest(_body: Uint8Array): ListTopicsRequest {
+  return {};
+}
+
+/**
+ * Broker's response to `ListTopics`. Order is unspecified — do not
+ * assume insertion order or lexicographic order.
+ *
+ * Body layout:
+ *   count(u32) | for each topic:
+ *     name(u32-string) | partitionCount(u32) | retentionMs(i64)
+ *     | segmentBytes(i64) | account(u32-string)
+ */
+export interface ListTopicsResponse {
+  readonly topics: readonly TopicConfig[];
+}
+
+export function encodeListTopicsResponse(resp: ListTopicsResponse): Uint8Array {
+  const w = new Writer();
+  w.writeUint32(resp.topics.length);
+  for (const t of resp.topics) {
+    w.writeLongString(t.name);
+    w.writeUint32(t.partitionCount);
+    w.writeInt64(t.retentionMs);
+    w.writeInt64(t.segmentBytes);
+    w.writeLongString(t.account);
+  }
+  return w.toBytes();
+}
+
+export function decodeListTopicsResponse(body: Uint8Array): ListTopicsResponse {
+  const r = new Reader(body);
+  const count = r.readUint32();
+  const topics: TopicConfig[] = [];
+  for (let i = 0; i < count; i++) {
+    const name = r.readLongString();
+    const partitionCount = r.readUint32();
+    const retentionMs = r.readInt64();
+    const segmentBytes = r.readInt64();
+    const account = r.readLongString();
+    topics.push({ name, partitionCount, retentionMs, segmentBytes, account });
+  }
+  return { topics };
+}
+
+// ----------------------------------------------------------------------------
 // Framed records (used inside FetchResponse)
 // ----------------------------------------------------------------------------
 
