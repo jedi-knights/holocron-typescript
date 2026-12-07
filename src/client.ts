@@ -28,12 +28,14 @@ import {
   type JoinGroupResponse,
   OpCode,
   type SegmentInfo,
+  type SegmentKind,
   type TopicConfig,
   type WireRecord,
   decodeClusterMembersResponse,
   decodeClusterStatusResponse,
   decodeDescribeGroupResponse,
   decodeFetchResponse,
+  decodeFetchSegmentChunkResponse,
   decodeHeartbeatResponse,
   decodeHighWaterResponse,
   decodeJoinGroupResponse,
@@ -53,6 +55,7 @@ import {
   encodeDeleteTopicRequest,
   encodeDescribeGroupRequest,
   encodeFetchRequest,
+  encodeFetchSegmentChunkRequest,
   encodeHeartbeatRequest,
   encodeHighWaterRequest,
   encodeJoinGroupRequest,
@@ -781,6 +784,28 @@ export class Client {
     const resp = await this.call({ op: OpCode.ListSegments, body });
     const { rest } = readStatus(resp.body);
     return decodeListSegmentsResponse(rest).segments;
+  }
+
+  /**
+   * Read a byte range from one segment file. Pair `base` + `kind`
+   * to address the file; `(offset, maxBytes)` bounds the read.
+   * Returns up to `maxBytes`; a short response signals end-of-file
+   * at the segment's listed size (what `listSegments` reported).
+   * Used by backup / mirror tools to pull segment contents in
+   * self-consistent chunks.
+   */
+  async fetchSegmentChunk(req: {
+    topic: string;
+    partition: number;
+    base: bigint;
+    kind: SegmentKind;
+    offset: bigint;
+    maxBytes: number;
+  }): Promise<Uint8Array> {
+    const body = encodeFetchSegmentChunkRequest(req);
+    const resp = await this.call({ op: OpCode.FetchSegmentChunk, body });
+    const { rest } = readStatus(resp.body);
+    return decodeFetchSegmentChunkResponse(rest).bytes;
   }
 
   /**

@@ -31,6 +31,8 @@ import {
   decodeDescribeGroupResponse,
   decodeFetchRequest,
   decodeFetchResponse,
+  decodeFetchSegmentChunkRequest,
+  decodeFetchSegmentChunkResponse,
   decodeHandshakeRequest,
   decodeHeartbeatRequest,
   decodeHeartbeatResponse,
@@ -68,6 +70,8 @@ import {
   encodeDescribeGroupResponse,
   encodeFetchRequest,
   encodeFetchResponse,
+  encodeFetchSegmentChunkRequest,
+  encodeFetchSegmentChunkResponse,
   encodeHandshakeRequest,
   encodeHeartbeatRequest,
   encodeHeartbeatResponse,
@@ -572,6 +576,49 @@ describe("ListSegmentsResponse conformance", () => {
       expect(got.logSize).toBe(BigInt(want.LogSize));
       expect(got.idxSize).toBe(BigInt(want.IdxSize));
     }
+  });
+});
+
+describe("FetchSegmentChunkRequest conformance", () => {
+  const fixture = requireFixture("FetchSegmentChunkRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeFetchSegmentChunkRequest({
+      topic: fixture.struct.Topic as string,
+      partition: fixture.struct.Partition as number,
+      base: BigInt(fixture.struct.Base as number),
+      kind: fixture.struct.Kind as 0 | 1,
+      offset: BigInt(fixture.struct.Offset as number),
+      maxBytes: fixture.struct.MaxBytes as number,
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeFetchSegmentChunkRequest(wantBytes);
+    expect(decoded.topic).toBe(fixture.struct.Topic);
+    expect(decoded.partition).toBe(fixture.struct.Partition);
+    expect(decoded.base).toBe(BigInt(fixture.struct.Base as number));
+    expect(decoded.kind).toBe(fixture.struct.Kind);
+    expect(decoded.offset).toBe(BigInt(fixture.struct.Offset as number));
+    expect(decoded.maxBytes).toBe(fixture.struct.MaxBytes);
+  });
+});
+
+describe("FetchSegmentChunkResponse conformance", () => {
+  const fixture = requireFixture("FetchSegmentChunkResponse");
+  const wantBytes = fromHex(fixture.hex);
+  const want = base64Decode(fixture.struct.Bytes_b64 as string);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeFetchSegmentChunkResponse({ bytes: want });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeFetchSegmentChunkResponse(wantBytes);
+    expect(toHex(decoded.bytes)).toBe(toHex(want));
   });
 });
 

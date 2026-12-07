@@ -17,6 +17,7 @@ import { DefaultPartitioner } from "../src/partitioner.js";
 import {
   Codec,
   OpCode,
+  SegmentKind,
   Status,
   type WireRecord,
   Writer,
@@ -27,6 +28,7 @@ import {
   decodeDeleteTopicRequest,
   decodeDescribeGroupRequest,
   decodeFetchRequest,
+  decodeFetchSegmentChunkRequest,
   decodeFrame,
   decodeHandshakeRequest,
   decodeHeartbeatRequest,
@@ -44,6 +46,7 @@ import {
   encodeClusterStatusResponse,
   encodeDescribeGroupResponse,
   encodeFetchResponse,
+  encodeFetchSegmentChunkResponse,
   encodeFrame,
   encodeHandshakeResponse,
   encodeHeartbeatResponse,
@@ -125,6 +128,17 @@ class MockBroker {
     string,
     readonly { base: bigint; logSize: bigint; idxSize: bigint }[]
   >();
+  /** Test-only segment file contents. Keyed by `topic#partition#base#kind`. */
+  private readonly segmentFiles = new Map<string, Uint8Array>();
+  /** FetchSegmentChunk observations — appended in call order. */
+  readonly fetchSegmentChunkCalls: Array<{
+    topic: string;
+    partition: number;
+    base: bigint;
+    kind: SegmentKind;
+    offset: bigint;
+    maxBytes: number;
+  }> = [];
   /**
    * Install a canned HeartbeatResponse — subsequent heartbeats
    * return this value (default: rebalanceNeeded=false).
@@ -178,6 +192,17 @@ class MockBroker {
     segments: readonly { base: bigint; logSize: bigint; idxSize: bigint }[],
   ): void {
     this.segmentManifests.set(`${topic}#${partition}`, segments);
+  }
+
+  /** Test-only: seed a segment file so `fetchSegmentChunk` can return byte ranges. */
+  setSegmentFile(
+    topic: string,
+    partition: number,
+    base: bigint,
+    kind: SegmentKind,
+    contents: Uint8Array,
+  ): void {
+    this.segmentFiles.set(`${topic}#${partition}#${base}#${kind}`, contents);
   }
 
   /** Test-only: seed committed-offset entries so `listGroupOffsets` can return them. */
@@ -414,6 +439,32 @@ class MockBroker {
     if (frame.op === OpCode.ClusterStatus) {
       const body = new Uint8Array([Status.OK, ...encodeClusterStatusResponse(this.clusterStatus)]);
       sock.write(encodeFrame({ op: OpCode.ClusterStatus, body }));
+      return;
+    }
+    if (frame.op === OpCode.FetchSegmentChunk) {
+      const req = decodeFetchSegmentChunkRequest(frame.body);
+      this.fetchSegmentChunkCalls.push({
+        topic: req.topic,
+        partition: req.partition,
+        base: req.base,
+        kind: req.kind,
+        offset: req.offset,
+        maxBytes: req.maxBytes,
+      });
+      const file =
+        this.segmentFiles.get(`${req.topic}#${req.partition}#${req.base}#${req.kind}`) ??
+        new Uint8Array(0);
+      const start = Number(req.offset);
+      const end = Math.min(file.length, start + req.maxBytes);
+      const slice = start >= file.length ? new Uint8Array(0) : file.subarray(start, end);
+      // Copy so the response owns its bytes (encoder reads them synchronously).
+      const chunk = new Uint8Array(slice.length);
+      chunk.set(slice);
+      const body = new Uint8Array([
+        Status.OK,
+        ...encodeFetchSegmentChunkResponse({ bytes: chunk }),
+      ]);
+      sock.write(encodeFrame({ op: OpCode.FetchSegmentChunk, body }));
       return;
     }
     if (frame.op === OpCode.ListSegments) {
@@ -665,6 +716,37 @@ describe("Client", () => {
     const members = await client.clusterMembers();
     expect(members.map((m) => m.id)).toEqual(["node-1", "node-2", "node-3"]);
     expect(members[1]?.addr).toBe("10.0.0.2:9094");
+  });
+
+  it("fetchSegmentChunk reads the requested byte range from a segment file", async () => {
+    const file = new TextEncoder().encode("HOLOCRON-segment-payload-bytes-go-here");
+    broker.setSegmentFile("events", 0, 1000n, SegmentKind.Log, file);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const got = await client.fetchSegmentChunk({
+      topic: "events",
+      partition: 0,
+      base: 1000n,
+      kind: SegmentKind.Log,
+      offset: 0n,
+      maxBytes: 8,
+    });
+    expect(new TextDecoder().decode(got)).toBe("HOLOCRON");
+    expect(broker.fetchSegmentChunkCalls[0]?.maxBytes).toBe(8);
+  });
+
+  it("fetchSegmentChunk at EOF returns an empty chunk", async () => {
+    const file = new TextEncoder().encode("abcd");
+    broker.setSegmentFile("events", 0, 1000n, SegmentKind.Log, file);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const got = await client.fetchSegmentChunk({
+      topic: "events",
+      partition: 0,
+      base: 1000n,
+      kind: SegmentKind.Log,
+      offset: 4n,
+      maxBytes: 1024,
+    });
+    expect(got).toHaveLength(0);
   });
 
   it("listSegments returns the manifest in ascending base-offset order", async () => {
