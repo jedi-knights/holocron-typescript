@@ -39,6 +39,7 @@ import {
   encodeHeartbeatResponse,
   encodeHighWaterResponse,
   encodeJoinGroupResponse,
+  encodeListGroupsResponse,
   encodeListTopicsResponse,
   encodeMetadataResponse,
   encodeProduceBatchResponse,
@@ -66,6 +67,11 @@ class MockBroker {
   private readonly leaveCalls = new Set<string>();
   /** Fetch observations — last-wins per (topic, partition). */
   readonly fetches: Array<{ topic: string; partition: number; acceptCodec: Codec }> = [];
+  /** Test-only group registry for ListGroups. Keyed by group name. */
+  private readonly groups = new Map<
+    string,
+    { generation: number; memberCount: number; topics: readonly string[] }
+  >();
   /**
    * Install a canned HeartbeatResponse — subsequent heartbeats
    * return this value (default: rebalanceNeeded=false).
@@ -105,6 +111,11 @@ class MockBroker {
   setTopic(name: string, partitionCount: number): void {
     this.partitionCounts.set(name, partitionCount);
     this.existingTopics.add(name);
+  }
+
+  /** Test-only: seed a consumer group so `listGroups` surfaces it. */
+  setGroup(name: string, generation: number, memberCount: number, topics: readonly string[]): void {
+    this.groups.set(name, { generation, memberCount, topics });
   }
 
   /** Test-helper: snapshot of records the broker has recorded. */
@@ -328,6 +339,17 @@ class MockBroker {
       sock.write(encodeFrame({ op: OpCode.DeleteTopic, body: new Uint8Array([Status.OK]) }));
       return;
     }
+    if (frame.op === OpCode.ListGroups) {
+      const groups = [...this.groups.entries()].map(([name, g]) => ({
+        name,
+        generation: g.generation,
+        memberCount: g.memberCount,
+        topics: g.topics,
+      }));
+      const body = new Uint8Array([Status.OK, ...encodeListGroupsResponse({ groups })]);
+      sock.write(encodeFrame({ op: OpCode.ListGroups, body }));
+      return;
+    }
     if (frame.op === OpCode.ListTopics) {
       const topics = [...this.existingTopics].map((name) => ({
         name,
@@ -459,6 +481,26 @@ describe("Client", () => {
     client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
     const topics = await client.listTopics();
     expect(topics).toHaveLength(0);
+  });
+
+  it("listGroups returns every known group with its subscription and counts", async () => {
+    broker.setGroup("analytics", 7, 3, ["events", "audit"]);
+    broker.setGroup("backfill", 1, 1, ["events"]);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const groups = await client.listGroups();
+    const byName = new Map(groups.map((g) => [g.name, g]));
+    expect(byName.get("analytics")?.generation).toBe(7);
+    expect(byName.get("analytics")?.memberCount).toBe(3);
+    expect([...(byName.get("analytics")?.topics ?? [])]).toEqual(["events", "audit"]);
+    expect(byName.get("backfill")?.generation).toBe(1);
+    expect(byName.get("backfill")?.memberCount).toBe(1);
+    expect([...(byName.get("backfill")?.topics ?? [])]).toEqual(["events"]);
+  });
+
+  it("listGroups on an empty broker returns an empty list", async () => {
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const groups = await client.listGroups();
+    expect(groups).toHaveLength(0);
   });
 
   it("joinGroup receives assigned member-id, generation, and assignments", async () => {

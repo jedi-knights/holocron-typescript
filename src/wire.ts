@@ -964,6 +964,83 @@ export function decodeLeaveGroupRequest(body: Uint8Array): LeaveGroupRequest {
 }
 
 // ----------------------------------------------------------------------------
+// ListGroupsRequest / ListGroupsResponse
+// ----------------------------------------------------------------------------
+
+/**
+ * One consumer group's summary in a `ListGroupsResponse`. `topics`
+ * is the group's current subscription; `memberCount` is the live
+ * member count at the broker's generation `generation`.
+ */
+export interface GroupSummary {
+  readonly name: string;
+  readonly generation: number;
+  readonly memberCount: number;
+  readonly topics: readonly string[];
+}
+
+/**
+ * List every consumer group the manager knows about. Request body
+ * is empty — no filters are supported by the broker today.
+ */
+export interface ListGroupsRequest {
+  readonly _marker?: never;
+}
+
+export function encodeListGroupsRequest(_req: ListGroupsRequest = {}): Uint8Array {
+  return new Uint8Array(0);
+}
+
+export function decodeListGroupsRequest(_body: Uint8Array): ListGroupsRequest {
+  return {};
+}
+
+/**
+ * Broker's response to `ListGroups`. Order is unspecified.
+ *
+ * Body layout:
+ *   count(u32) | for each group:
+ *     name(u32-string) | generation(u32) | memberCount(u32)
+ *     | topicCount(u32) | topic(u32-string) * topicCount
+ */
+export interface ListGroupsResponse {
+  readonly groups: readonly GroupSummary[];
+}
+
+export function encodeListGroupsResponse(resp: ListGroupsResponse): Uint8Array {
+  const w = new Writer();
+  w.writeUint32(resp.groups.length);
+  for (const g of resp.groups) {
+    w.writeLongString(g.name);
+    w.writeUint32(g.generation);
+    w.writeUint32(g.memberCount);
+    w.writeUint32(g.topics.length);
+    for (const t of g.topics) {
+      w.writeLongString(t);
+    }
+  }
+  return w.toBytes();
+}
+
+export function decodeListGroupsResponse(body: Uint8Array): ListGroupsResponse {
+  const r = new Reader(body);
+  const count = r.readUint32();
+  const groups: GroupSummary[] = [];
+  for (let i = 0; i < count; i++) {
+    const name = r.readLongString();
+    const generation = r.readUint32();
+    const memberCount = r.readUint32();
+    const topicCount = r.readUint32();
+    const topics: string[] = [];
+    for (let j = 0; j < topicCount; j++) {
+      topics.push(r.readLongString());
+    }
+    groups.push({ name, generation, memberCount, topics });
+  }
+  return { groups };
+}
+
+// ----------------------------------------------------------------------------
 // DeleteTopicRequest
 // ----------------------------------------------------------------------------
 
