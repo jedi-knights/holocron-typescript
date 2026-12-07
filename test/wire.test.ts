@@ -20,6 +20,7 @@ import {
   WIRE_VERSION,
   decodeCommitRequest,
   decodeCreateTopicRequest,
+  decodeDeleteGroupRequest,
   decodeDeleteTopicRequest,
   decodeDescribeGroupRequest,
   decodeDescribeGroupResponse,
@@ -45,6 +46,7 @@ import {
   decodeProduceResponse,
   encodeCommitRequest,
   encodeCreateTopicRequest,
+  encodeDeleteGroupRequest,
   encodeDeleteTopicRequest,
   encodeDescribeGroupRequest,
   encodeDescribeGroupResponse,
@@ -336,6 +338,21 @@ describe("DeleteTopicRequest conformance", () => {
   it("round-trips through decode", () => {
     const decoded = decodeDeleteTopicRequest(wantBytes);
     expect(decoded.name).toBe(fixture.struct.Name);
+  });
+});
+
+describe("DeleteGroupRequest conformance", () => {
+  const fixture = requireFixture("DeleteGroupRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeDeleteGroupRequest({ group: fixture.struct.Group as string });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeDeleteGroupRequest(wantBytes);
+    expect(decoded.group).toBe(fixture.struct.Group);
   });
 });
 

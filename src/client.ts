@@ -38,6 +38,7 @@ import {
   decodeProduceResponse,
   encodeCommitRequest,
   encodeCreateTopicRequest,
+  encodeDeleteGroupRequest,
   encodeDeleteTopicRequest,
   encodeDescribeGroupRequest,
   encodeFetchRequest,
@@ -721,6 +722,18 @@ export class Client {
     const resp = await this.call({ op: OpCode.DescribeGroup, body });
     const { rest } = readStatus(resp.body);
     return decodeDescribeGroupResponse(rest);
+  }
+
+  /**
+   * Drop a consumer group from the broker's registry. Irreversible
+   * — the group's committed offsets, member registry, and
+   * assignments are discarded. Throws the mapped typed exception
+   * on principal-scoped failures.
+   */
+  async deleteGroup(group: string): Promise<void> {
+    const body = encodeDeleteGroupRequest({ group });
+    const resp = await this.call({ op: OpCode.DeleteGroup, body });
+    readStatus(resp.body);
   }
 
   /**

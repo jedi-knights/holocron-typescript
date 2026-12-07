@@ -964,6 +964,33 @@ export function decodeLeaveGroupRequest(body: Uint8Array): LeaveGroupRequest {
 }
 
 // ----------------------------------------------------------------------------
+// DeleteGroupRequest
+// ----------------------------------------------------------------------------
+
+/**
+ * Drop a consumer group from the broker's registry. Irreversible
+ * — the group's committed offsets, member registry, and
+ * assignments are discarded. Response is a bare Status byte.
+ *
+ * Body layout: `group(u32-string)`
+ */
+export interface DeleteGroupRequest {
+  readonly group: string;
+}
+
+export function encodeDeleteGroupRequest(req: DeleteGroupRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.group);
+  return w.toBytes();
+}
+
+export function decodeDeleteGroupRequest(body: Uint8Array): DeleteGroupRequest {
+  const r = new Reader(body);
+  const group = r.readLongString();
+  return { group };
+}
+
+// ----------------------------------------------------------------------------
 // DescribeGroupRequest / DescribeGroupResponse
 // ----------------------------------------------------------------------------
 
