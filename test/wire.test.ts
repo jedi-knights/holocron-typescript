@@ -34,6 +34,8 @@ import {
   decodeJoinGroupRequest,
   decodeJoinGroupResponse,
   decodeLeaveGroupRequest,
+  decodeListGroupOffsetsRequest,
+  decodeListGroupOffsetsResponse,
   decodeListGroupsRequest,
   decodeListGroupsResponse,
   decodeListTopicsRequest,
@@ -60,6 +62,8 @@ import {
   encodeJoinGroupRequest,
   encodeJoinGroupResponse,
   encodeLeaveGroupRequest,
+  encodeListGroupOffsetsRequest,
+  encodeListGroupOffsetsResponse,
   encodeListGroupsRequest,
   encodeListGroupsResponse,
   encodeListTopicsRequest,
@@ -793,6 +797,62 @@ describe("DescribeGroupResponse conformance", () => {
         expect(gp.topic).toBe(wp.Topic);
         expect(gp.partition).toBe(wp.Index);
       }
+    }
+  });
+});
+
+interface FixtureGroupOffsetEntry {
+  readonly Topic: string;
+  readonly Partition: number;
+  readonly Committed: number;
+  readonly HighWater: number;
+}
+
+describe("ListGroupOffsetsRequest conformance", () => {
+  const fixture = requireFixture("ListGroupOffsetsRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeListGroupOffsetsRequest({ group: fixture.struct.Group as string });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeListGroupOffsetsRequest(wantBytes);
+    expect(decoded.group).toBe(fixture.struct.Group);
+  });
+});
+
+describe("ListGroupOffsetsResponse conformance", () => {
+  const fixture = requireFixture("ListGroupOffsetsResponse");
+  const wantBytes = fromHex(fixture.hex);
+  const entries = fixture.struct.Entries as readonly FixtureGroupOffsetEntry[];
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeListGroupOffsetsResponse({
+      entries: entries.map((e) => ({
+        topic: e.Topic,
+        partition: e.Partition,
+        committed: BigInt(e.Committed),
+        highWater: BigInt(e.HighWater),
+      })),
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeListGroupOffsetsResponse(wantBytes);
+    expect(decoded.entries).toHaveLength(entries.length);
+    for (let i = 0; i < entries.length; i++) {
+      const got = decoded.entries[i];
+      const want = entries[i];
+      if (got === undefined || want === undefined) {
+        throw new Error(`missing entry at index ${i}`);
+      }
+      expect(got.topic).toBe(want.Topic);
+      expect(got.partition).toBe(want.Partition);
+      expect(got.committed).toBe(BigInt(want.Committed));
+      expect(got.highWater).toBe(BigInt(want.HighWater));
     }
   });
 });

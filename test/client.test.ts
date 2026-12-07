@@ -32,6 +32,7 @@ import {
   decodeHighWaterRequest,
   decodeJoinGroupRequest,
   decodeLeaveGroupRequest,
+  decodeListGroupOffsetsRequest,
   decodeMetadataRequest,
   decodeProduceBatchRequest,
   decodeProduceRequest,
@@ -42,6 +43,7 @@ import {
   encodeHeartbeatResponse,
   encodeHighWaterResponse,
   encodeJoinGroupResponse,
+  encodeListGroupOffsetsResponse,
   encodeListGroupsResponse,
   encodeListTopicsResponse,
   encodeMetadataResponse,
@@ -87,6 +89,11 @@ class MockBroker {
       }[];
     }
   >();
+  /** Test-only committed-offset snapshot for ListGroupOffsets. Keyed by group name. */
+  private readonly groupOffsetEntries = new Map<
+    string,
+    readonly { topic: string; partition: number; committed: bigint; highWater: bigint }[]
+  >();
   /**
    * Install a canned HeartbeatResponse — subsequent heartbeats
    * return this value (default: rebalanceNeeded=false).
@@ -131,6 +138,14 @@ class MockBroker {
   /** Test-only: seed a consumer group so `listGroups` surfaces it. */
   setGroup(name: string, generation: number, memberCount: number, topics: readonly string[]): void {
     this.groups.set(name, { generation, memberCount, topics });
+  }
+
+  /** Test-only: seed committed-offset entries so `listGroupOffsets` can return them. */
+  setGroupOffsets(
+    name: string,
+    entries: readonly { topic: string; partition: number; committed: bigint; highWater: bigint }[],
+  ): void {
+    this.groupOffsetEntries.set(name, entries);
   }
 
   /** Test-only: seed full detail for one group so `describeGroup` can return it. */
@@ -369,6 +384,13 @@ class MockBroker {
       sock.write(encodeFrame({ op: OpCode.DeleteTopic, body: new Uint8Array([Status.OK]) }));
       return;
     }
+    if (frame.op === OpCode.ListGroupOffsets) {
+      const req = decodeListGroupOffsetsRequest(frame.body);
+      const entries = [...(this.groupOffsetEntries.get(req.group) ?? [])];
+      const body = new Uint8Array([Status.OK, ...encodeListGroupOffsetsResponse({ entries })]);
+      sock.write(encodeFrame({ op: OpCode.ListGroupOffsets, body }));
+      return;
+    }
     if (frame.op === OpCode.DeleteGroup) {
       const req = decodeDeleteGroupRequest(frame.body);
       if (!this.groups.has(req.group) && !this.groupDetail.has(req.group)) {
@@ -566,6 +588,34 @@ describe("Client", () => {
     client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
     const groups = await client.listGroups();
     expect(groups).toHaveLength(0);
+  });
+
+  it("listGroupOffsets returns every (topic, partition) cursor with committed + highWater", async () => {
+    broker.setGroupOffsets("analytics", [
+      { topic: "events", partition: 0, committed: 1000n, highWater: 1000n },
+      { topic: "events", partition: 1, committed: 950n, highWater: 1000n },
+      { topic: "audit", partition: 0, committed: -1n, highWater: 42n },
+    ]);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const entries = await client.listGroupOffsets("analytics");
+    expect(entries).toHaveLength(3);
+    const [caughtUp, lagging, fresh] = entries;
+    if (caughtUp === undefined || lagging === undefined || fresh === undefined) {
+      throw new Error("expected 3 entries");
+    }
+    // Caught up: lag = 0
+    expect(caughtUp.highWater - caughtUp.committed).toBe(0n);
+    // Lagging: lag = 50
+    expect(lagging.highWater - lagging.committed).toBe(50n);
+    // Never committed: committed is -1n (NoOffset); highWater carries the real position.
+    expect(fresh.committed).toBe(-1n);
+    expect(fresh.highWater).toBe(42n);
+  });
+
+  it("listGroupOffsets on an unknown group returns an empty list", async () => {
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const entries = await client.listGroupOffsets("ghost");
+    expect(entries).toHaveLength(0);
   });
 
   it("deleteGroup removes a group so subsequent listGroups omits it", async () => {

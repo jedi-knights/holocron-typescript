@@ -964,6 +964,79 @@ export function decodeLeaveGroupRequest(body: Uint8Array): LeaveGroupRequest {
 }
 
 // ----------------------------------------------------------------------------
+// ListGroupOffsetsRequest / ListGroupOffsetsResponse
+// ----------------------------------------------------------------------------
+
+/**
+ * One (topic, partition) cursor from `ListGroupOffsets`. Lag is
+ * `highWater - committed`; `committed === NoOffset` (-1n) means
+ * the partition has been assigned but never committed — typical
+ * for a fresh group that hasn't read anything yet.
+ */
+export interface GroupOffsetEntry {
+  readonly topic: string;
+  readonly partition: number;
+  readonly committed: bigint;
+  readonly highWater: bigint;
+}
+
+/** Enumerate a group's committed cursors across every touched partition. */
+export interface ListGroupOffsetsRequest {
+  readonly group: string;
+}
+
+export function encodeListGroupOffsetsRequest(req: ListGroupOffsetsRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.group);
+  return w.toBytes();
+}
+
+export function decodeListGroupOffsetsRequest(body: Uint8Array): ListGroupOffsetsRequest {
+  const r = new Reader(body);
+  const group = r.readLongString();
+  return { group };
+}
+
+/**
+ * One entry per (topic, partition) the group has touched. Order
+ * is deterministic (broker sorts by topic, then partition) so
+ * CLI output is stable.
+ *
+ * Body layout:
+ *   count(u32) | per entry:
+ *     topic(u32-string) | partition(u32) | committed(i64) | highWater(i64)
+ */
+export interface ListGroupOffsetsResponse {
+  readonly entries: readonly GroupOffsetEntry[];
+}
+
+export function encodeListGroupOffsetsResponse(resp: ListGroupOffsetsResponse): Uint8Array {
+  const w = new Writer();
+  w.writeUint32(resp.entries.length);
+  for (const e of resp.entries) {
+    w.writeLongString(e.topic);
+    w.writeUint32(e.partition);
+    w.writeInt64(e.committed);
+    w.writeInt64(e.highWater);
+  }
+  return w.toBytes();
+}
+
+export function decodeListGroupOffsetsResponse(body: Uint8Array): ListGroupOffsetsResponse {
+  const r = new Reader(body);
+  const count = r.readUint32();
+  const entries: GroupOffsetEntry[] = [];
+  for (let i = 0; i < count; i++) {
+    const topic = r.readLongString();
+    const partition = r.readUint32();
+    const committed = r.readInt64();
+    const highWater = r.readInt64();
+    entries.push({ topic, partition, committed, highWater });
+  }
+  return { entries };
+}
+
+// ----------------------------------------------------------------------------
 // DeleteGroupRequest
 // ----------------------------------------------------------------------------
 
