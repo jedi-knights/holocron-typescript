@@ -25,14 +25,19 @@ import {
   decodeFetchRequest,
   decodeFrame,
   decodeHandshakeRequest,
+  decodeHeartbeatRequest,
   decodeHighWaterRequest,
+  decodeJoinGroupRequest,
+  decodeLeaveGroupRequest,
   decodeMetadataRequest,
   decodeProduceBatchRequest,
   decodeProduceRequest,
   encodeFetchResponse,
   encodeFrame,
   encodeHandshakeResponse,
+  encodeHeartbeatResponse,
   encodeHighWaterResponse,
+  encodeJoinGroupResponse,
   encodeMetadataResponse,
   encodeProduceBatchResponse,
   encodeProduceResponse,
@@ -49,6 +54,19 @@ class MockBroker {
   private existingTopics = new Set<string>();
   /** Committed offsets, key: "group#topic#partition". */
   private readonly commits = new Map<string, bigint>();
+  /**
+   * Monotonically-increasing group generation. Each JoinGroup
+   * bumps it so the test can assert on the broker-side value.
+   * Keyed by group name.
+   */
+  private readonly groupGeneration = new Map<string, number>();
+  /** Set of leave-group calls, keyed by "group#memberID". */
+  private readonly leaveCalls = new Set<string>();
+  /**
+   * Install a canned HeartbeatResponse — subsequent heartbeats
+   * return this value (default: rebalanceNeeded=false).
+   */
+  nextHeartbeatRebalance = false;
   /**
    * Set to a Status other than OK to force CreateTopic to fail
    * with that status (useful for testing the error-path mapping).
@@ -93,6 +111,11 @@ class MockBroker {
   /** Test-helper: committed offset for a (group, topic, partition) triple. */
   commitFor(group: string, topic: string, partition: number): bigint | undefined {
     return this.commits.get(`${group}#${topic}#${partition}`);
+  }
+
+  /** Test-helper: did `(group, memberID)` call leaveGroup? */
+  didLeave(group: string, memberID: string): boolean {
+    return this.leaveCalls.has(`${group}#${memberID}`);
   }
 
   async stop(): Promise<void> {
@@ -226,6 +249,44 @@ class MockBroker {
       sock.write(encodeFrame({ op: OpCode.Commit, body: new Uint8Array([Status.OK]) }));
       return;
     }
+    if (frame.op === OpCode.JoinGroup) {
+      const req = decodeJoinGroupRequest(frame.body);
+      const generation = (this.groupGeneration.get(req.group) ?? 0) + 1;
+      this.groupGeneration.set(req.group, generation);
+      const memberID = req.memberID === "" ? `m-${generation}` : req.memberID;
+      // Fabricate an assignment: every requested topic, partitions
+      // 0..partitionCount-1 (from setTopic), committedOffset read
+      // from the commit map (or -1 if never committed).
+      const assignments = [];
+      for (const topic of req.topics) {
+        const pc = this.partitionCounts.get(topic) ?? 1;
+        for (let p = 0; p < pc; p++) {
+          const committed = this.commits.get(`${req.group}#${topic}#${p}`) ?? -1n;
+          assignments.push({ topic, partition: p, committedOffset: committed });
+        }
+      }
+      const body = new Uint8Array([
+        Status.OK,
+        ...encodeJoinGroupResponse({ memberID, generation, assignments }),
+      ]);
+      sock.write(encodeFrame({ op: OpCode.JoinGroup, body }));
+      return;
+    }
+    if (frame.op === OpCode.Heartbeat) {
+      decodeHeartbeatRequest(frame.body); // validates format
+      const body = new Uint8Array([
+        Status.OK,
+        ...encodeHeartbeatResponse({ rebalanceNeeded: this.nextHeartbeatRebalance }),
+      ]);
+      sock.write(encodeFrame({ op: OpCode.Heartbeat, body }));
+      return;
+    }
+    if (frame.op === OpCode.LeaveGroup) {
+      const req = decodeLeaveGroupRequest(frame.body);
+      this.leaveCalls.add(`${req.group}#${req.memberID}`);
+      sock.write(encodeFrame({ op: OpCode.LeaveGroup, body: new Uint8Array([Status.OK]) }));
+      return;
+    }
     if (frame.op === OpCode.CreateTopic) {
       const req = decodeCreateTopicRequest(frame.body);
       if (this.createTopicFailure !== null) {
@@ -334,6 +395,59 @@ describe("Client", () => {
     broker.setTopic("already", 1);
     client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
     await expect(client.createTopic({ name: "already" })).rejects.toBeInstanceOf(TopicExistsError);
+  });
+
+  it("joinGroup receives assigned member-id, generation, and assignments", async () => {
+    broker.setTopic("events", 2);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    // First join with empty memberID — broker assigns one.
+    const r1 = await client.joinGroup({ group: "analytics", topics: ["events"] });
+    expect(r1.memberID).toMatch(/^m-\d+$/);
+    expect(r1.generation).toBe(1);
+    expect(r1.assignments).toHaveLength(2);
+    expect(r1.assignments.map((a) => a.partition).sort()).toEqual([0, 1]);
+    // Every partition has no prior commit → -1n sentinel.
+    for (const a of r1.assignments) {
+      expect(a.committedOffset).toBe(-1n);
+    }
+
+    // Rejoin with the SAME memberID — keeps the identity, bumps generation.
+    const r2 = await client.joinGroup({
+      group: "analytics",
+      memberID: r1.memberID,
+      topics: ["events"],
+    });
+    expect(r2.memberID).toBe(r1.memberID);
+    expect(r2.generation).toBe(2);
+  });
+
+  it("joinGroup carries forward committed offsets", async () => {
+    broker.setTopic("events", 2);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await client.commit({ group: "analytics", topic: "events", partition: 0, offset: 42n });
+    const r = await client.joinGroup({ group: "analytics", topics: ["events"] });
+    const p0 = r.assignments.find((a) => a.partition === 0);
+    const p1 = r.assignments.find((a) => a.partition === 1);
+    expect(p0?.committedOffset).toBe(42n);
+    expect(p1?.committedOffset).toBe(-1n);
+  });
+
+  it("heartbeat signals rebalanceNeeded when the broker flips it", async () => {
+    broker.setTopic("events", 1);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const r1 = await client.heartbeat({ group: "g", memberID: "m1", generation: 1 });
+    expect(r1.rebalanceNeeded).toBe(false);
+    broker.nextHeartbeatRebalance = true;
+    const r2 = await client.heartbeat({ group: "g", memberID: "m1", generation: 1 });
+    expect(r2.rebalanceNeeded).toBe(true);
+  });
+
+  it("leaveGroup lets the broker reclaim the member's slot immediately", async () => {
+    broker.setTopic("events", 1);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    expect(broker.didLeave("analytics", "m1")).toBe(false);
+    await client.leaveGroup({ group: "analytics", memberID: "m1" });
+    expect(broker.didLeave("analytics", "m1")).toBe(true);
   });
 
   it("commit persists an offset for the (group, topic, partition) triple", async () => {

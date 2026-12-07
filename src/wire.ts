@@ -776,6 +776,193 @@ export function decodeCommitRequest(body: Uint8Array): CommitRequest {
 }
 
 // ----------------------------------------------------------------------------
+// Consumer groups: JoinGroup / Heartbeat / LeaveGroup
+// ----------------------------------------------------------------------------
+
+/**
+ * One partition the broker has assigned to this member. `committedOffset`
+ * is the group's last durably-committed position for this partition;
+ * `-1n` is the NoOffset sentinel meaning "never committed" — the
+ * consumer should start reading from offset 0 (or wherever its policy
+ * dictates for fresh partitions).
+ */
+export interface AssignmentEntry {
+  readonly topic: string;
+  readonly partition: number;
+  readonly committedOffset: bigint;
+}
+
+/** NoOffset sentinel returned in `AssignmentEntry.committedOffset`. */
+export const NoOffset: bigint = -1n;
+
+/**
+ * Join (or rejoin) a consumer group. An empty `memberID` asks the
+ * broker to assign one; a non-empty `memberID` rejoins an existing
+ * member identity (e.g. after a rebalance signal).
+ *
+ * Body layout:
+ *   group(u32-string) | memberID(u32-string)
+ *   | topicCount(u32) | repeated topic(u32-string)
+ */
+export interface JoinGroupRequest {
+  readonly group: string;
+  readonly memberID: string;
+  readonly topics: readonly string[];
+}
+
+export function encodeJoinGroupRequest(req: JoinGroupRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.group);
+  w.writeLongString(req.memberID);
+  w.writeUint32(req.topics.length);
+  for (const t of req.topics) {
+    w.writeLongString(t);
+  }
+  return w.toBytes();
+}
+
+export function decodeJoinGroupRequest(body: Uint8Array): JoinGroupRequest {
+  const r = new Reader(body);
+  const group = r.readLongString();
+  const memberID = r.readLongString();
+  const topicCount = r.readUint32();
+  const topics: string[] = [];
+  for (let i = 0; i < topicCount; i++) {
+    topics.push(r.readLongString());
+  }
+  return { group, memberID, topics };
+}
+
+/**
+ * Broker's response to a `JoinGroupRequest`. `memberID` is the
+ * broker-assigned identity (stable across rebalances for a given
+ * member); `generation` ticks every time the group membership
+ * changes and must be echoed on every subsequent `heartbeat` /
+ * `leaveGroup` call.
+ *
+ * Body layout:
+ *   memberID(u32-string) | generation(u32)
+ *   | assignmentCount(u32)
+ *   | repeated [topic(u32-string), partition(u32), committedOffset(i64)]
+ */
+export interface JoinGroupResponse {
+  readonly memberID: string;
+  readonly generation: number;
+  readonly assignments: readonly AssignmentEntry[];
+}
+
+export function encodeJoinGroupResponse(resp: JoinGroupResponse): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(resp.memberID);
+  w.writeUint32(resp.generation);
+  w.writeUint32(resp.assignments.length);
+  for (const a of resp.assignments) {
+    w.writeLongString(a.topic);
+    w.writeUint32(a.partition);
+    w.writeInt64(a.committedOffset);
+  }
+  return w.toBytes();
+}
+
+export function decodeJoinGroupResponse(body: Uint8Array): JoinGroupResponse {
+  const r = new Reader(body);
+  const memberID = r.readLongString();
+  const generation = r.readUint32();
+  const assignmentCount = r.readUint32();
+  const assignments: AssignmentEntry[] = [];
+  for (let i = 0; i < assignmentCount; i++) {
+    const topic = r.readLongString();
+    const partition = r.readUint32();
+    const committedOffset = r.readInt64();
+    assignments.push({ topic, partition, committedOffset });
+  }
+  return { memberID, generation, assignments };
+}
+
+/**
+ * Report liveness and detect rebalances. `maxWaitMs > 0` turns the
+ * call into a long-poll: the broker holds the response until a
+ * rebalance is needed or the deadline elapses. `maxWaitMs === 0`
+ * preserves fire-and-forget semantics (immediate response).
+ *
+ * Body layout:
+ *   group(u32-string) | memberID(u32-string)
+ *   | generation(u32) | maxWaitMs(u32)
+ */
+export interface HeartbeatRequest {
+  readonly group: string;
+  readonly memberID: string;
+  readonly generation: number;
+  readonly maxWaitMs: number;
+}
+
+export function encodeHeartbeatRequest(req: HeartbeatRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.group);
+  w.writeLongString(req.memberID);
+  w.writeUint32(req.generation);
+  w.writeUint32(req.maxWaitMs);
+  return w.toBytes();
+}
+
+export function decodeHeartbeatRequest(body: Uint8Array): HeartbeatRequest {
+  const r = new Reader(body);
+  const group = r.readLongString();
+  const memberID = r.readLongString();
+  const generation = r.readUint32();
+  const maxWaitMs = r.readUint32();
+  return { group, memberID, generation, maxWaitMs };
+}
+
+/**
+ * Broker's response to a heartbeat. `rebalanceNeeded === true`
+ * tells the member to rejoin; the member's generation is stale
+ * and any records it would fetch at the current generation would
+ * be rejected by the broker.
+ */
+export interface HeartbeatResponse {
+  readonly rebalanceNeeded: boolean;
+}
+
+export function encodeHeartbeatResponse(resp: HeartbeatResponse): Uint8Array {
+  return new Uint8Array([resp.rebalanceNeeded ? 1 : 0]);
+}
+
+export function decodeHeartbeatResponse(body: Uint8Array): HeartbeatResponse {
+  const r = new Reader(body);
+  return { rebalanceNeeded: r.readUint8() !== 0 };
+}
+
+/**
+ * Deregister a member from a group. Response is a bare Status
+ * byte via the frame layer. Calling `leaveGroup` from a clean
+ * shutdown path avoids forcing the group to wait for the
+ * session-expiry deadline before reassigning this member's
+ * partitions.
+ *
+ * Body layout:
+ *   group(u32-string) | memberID(u32-string)
+ */
+export interface LeaveGroupRequest {
+  readonly group: string;
+  readonly memberID: string;
+}
+
+export function encodeLeaveGroupRequest(req: LeaveGroupRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.group);
+  w.writeLongString(req.memberID);
+  return w.toBytes();
+}
+
+export function decodeLeaveGroupRequest(body: Uint8Array): LeaveGroupRequest {
+  const r = new Reader(body);
+  const group = r.readLongString();
+  const memberID = r.readLongString();
+  return { group, memberID };
+}
+
+// ----------------------------------------------------------------------------
 // Framed records (used inside FetchResponse)
 // ----------------------------------------------------------------------------
 

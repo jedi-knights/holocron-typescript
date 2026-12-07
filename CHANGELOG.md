@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 13 (Consumer-group wire ops)
+
+- `JoinGroupRequest` / `JoinGroupResponse` encode/decode. Members pass an empty `memberID` on first join (broker assigns one) or their prior assigned ID when rejoining after a rebalance signal. Response carries the assigned ID, the current `generation`, and per-partition assignments with each partition's committed offset — `-1n` (`NoOffset`) for partitions never committed under this group.
+- `HeartbeatRequest` / `HeartbeatResponse` encode/decode. `maxWaitMs > 0` turns the call into a long-poll — the broker holds the response until a rebalance is needed or the deadline elapses.
+- `LeaveGroupRequest` encode/decode. Response is a bare Status byte via the frame layer. Clean-shutdown path — avoids the session-expiry wait before the broker reassigns this member's partitions.
+- `AssignmentEntry` type + `NoOffset` sentinel exported.
+- `Client` gains `joinGroup` / `heartbeat` / `leaveGroup` low-level methods. The high-level facade (automatic heartbeat loop + rebalance-triggered rejoin) ships in a follow-up slice.
+- Fixtures refreshed from the main repo (adds 5 consumer-group entries).
+- Fixture-pinned conformance tests for all 5 new opcodes plus Client-level mock-broker tests covering member-id assignment, generation bumps, committed-offset carry-forward, rebalance signal, and leave-group clean shutdown.
+
 ### Added — slice 12 (Commit opcode)
 
 - `CommitRequest` encode/decode. Body layout: `group(u32-string) | topic(u32-string) | partition(u32) | offset(i64)`. Response is a bare Status byte via the frame layer.

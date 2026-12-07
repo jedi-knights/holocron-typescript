@@ -23,8 +23,13 @@ import {
   decodeFetchRequest,
   decodeFetchResponse,
   decodeHandshakeRequest,
+  decodeHeartbeatRequest,
+  decodeHeartbeatResponse,
   decodeHighWaterRequest,
   decodeHighWaterResponse,
+  decodeJoinGroupRequest,
+  decodeJoinGroupResponse,
+  decodeLeaveGroupRequest,
   decodeMetadataRequest,
   decodeMetadataResponse,
   decodeProduceBatchRequest,
@@ -36,8 +41,13 @@ import {
   encodeFetchRequest,
   encodeFetchResponse,
   encodeHandshakeRequest,
+  encodeHeartbeatRequest,
+  encodeHeartbeatResponse,
   encodeHighWaterRequest,
   encodeHighWaterResponse,
+  encodeJoinGroupRequest,
+  encodeJoinGroupResponse,
+  encodeLeaveGroupRequest,
   encodeMetadataRequest,
   encodeMetadataResponse,
   encodeProduceBatchRequest,
@@ -412,6 +422,123 @@ describe("CommitRequest conformance", () => {
     expect(decoded.topic).toBe(fixture.struct.Topic);
     expect(decoded.partition).toBe(fixture.struct.Partition);
     expect(decoded.offset).toBe(BigInt(fixture.struct.Offset as number));
+  });
+});
+
+describe("JoinGroupRequest conformance", () => {
+  const fixture = requireFixture("JoinGroupRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeJoinGroupRequest({
+      group: fixture.struct.Group as string,
+      memberID: fixture.struct.MemberID as string,
+      topics: fixture.struct.Topics as readonly string[],
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeJoinGroupRequest(wantBytes);
+    expect(decoded.group).toBe(fixture.struct.Group);
+    expect(decoded.memberID).toBe(fixture.struct.MemberID);
+    expect(decoded.topics).toEqual(fixture.struct.Topics);
+  });
+});
+
+describe("JoinGroupResponse conformance", () => {
+  const fixture = requireFixture("JoinGroupResponse");
+  const wantBytes = fromHex(fixture.hex);
+  type FixtureAssignment = { Topic: string; Partition: number; CommittedOffset: number };
+  const assignments = fixture.struct.Assignments as readonly FixtureAssignment[];
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeJoinGroupResponse({
+      memberID: fixture.struct.MemberID as string,
+      generation: fixture.struct.Generation as number,
+      assignments: assignments.map((a) => ({
+        topic: a.Topic,
+        partition: a.Partition,
+        committedOffset: BigInt(a.CommittedOffset),
+      })),
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeJoinGroupResponse(wantBytes);
+    expect(decoded.memberID).toBe(fixture.struct.MemberID);
+    expect(decoded.generation).toBe(fixture.struct.Generation);
+    expect(decoded.assignments).toHaveLength(assignments.length);
+    for (let i = 0; i < assignments.length; i++) {
+      const got = decoded.assignments[i];
+      const want = assignments[i];
+      if (got === undefined || want === undefined) {
+        throw new Error(`missing assignment at index ${i}`);
+      }
+      expect(got.topic).toBe(want.Topic);
+      expect(got.partition).toBe(want.Partition);
+      expect(got.committedOffset).toBe(BigInt(want.CommittedOffset));
+    }
+  });
+});
+
+describe("HeartbeatRequest conformance", () => {
+  const fixture = requireFixture("HeartbeatRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeHeartbeatRequest({
+      group: fixture.struct.Group as string,
+      memberID: fixture.struct.MemberID as string,
+      generation: fixture.struct.Generation as number,
+      maxWaitMs: fixture.struct.MaxWaitMs as number,
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeHeartbeatRequest(wantBytes);
+    expect(decoded.group).toBe(fixture.struct.Group);
+    expect(decoded.memberID).toBe(fixture.struct.MemberID);
+    expect(decoded.generation).toBe(fixture.struct.Generation);
+    expect(decoded.maxWaitMs).toBe(fixture.struct.MaxWaitMs);
+  });
+});
+
+describe("HeartbeatResponse conformance", () => {
+  const fixture = requireFixture("HeartbeatResponse");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeHeartbeatResponse({
+      rebalanceNeeded: fixture.struct.RebalanceNeeded as boolean,
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeHeartbeatResponse(wantBytes);
+    expect(decoded.rebalanceNeeded).toBe(fixture.struct.RebalanceNeeded);
+  });
+});
+
+describe("LeaveGroupRequest conformance", () => {
+  const fixture = requireFixture("LeaveGroupRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeLeaveGroupRequest({
+      group: fixture.struct.Group as string,
+      memberID: fixture.struct.MemberID as string,
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeLeaveGroupRequest(wantBytes);
+    expect(decoded.group).toBe(fixture.struct.Group);
+    expect(decoded.memberID).toBe(fixture.struct.MemberID);
   });
 });
 

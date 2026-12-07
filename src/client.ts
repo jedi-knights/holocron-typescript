@@ -19,17 +19,24 @@ import {
   Codec,
   type CreateTopicRequest,
   type Frame,
+  type HeartbeatResponse,
+  type JoinGroupResponse,
   OpCode,
   type WireRecord,
   decodeFetchResponse,
+  decodeHeartbeatResponse,
   decodeHighWaterResponse,
+  decodeJoinGroupResponse,
   decodeMetadataResponse,
   decodeProduceBatchResponse,
   decodeProduceResponse,
   encodeCommitRequest,
   encodeCreateTopicRequest,
   encodeFetchRequest,
+  encodeHeartbeatRequest,
   encodeHighWaterRequest,
+  encodeJoinGroupRequest,
+  encodeLeaveGroupRequest,
   encodeMetadataRequest,
   encodeProduceBatchRequest,
   encodeProduceRequest,
@@ -535,6 +542,72 @@ export class Client {
     const resp = await this.call({ op: OpCode.HighWater, body });
     const { rest } = readStatus(resp.body);
     return decodeHighWaterResponse(rest).highWater;
+  }
+
+  /**
+   * Join (or rejoin) a consumer group. Returns the broker-assigned
+   * member ID, the current generation, and the partitions the broker
+   * assigned to this member. Pass an empty `memberID` to request a
+   * fresh identity; pass the ID from a previous `JoinGroupResponse`
+   * when rejoining after a rebalance signal.
+   *
+   * This is the low-level op — a higher-level facade with an
+   * automatic heartbeat loop ships in a follow-up slice.
+   */
+  async joinGroup(args: {
+    readonly group: string;
+    readonly memberID?: string;
+    readonly topics: readonly string[];
+  }): Promise<JoinGroupResponse> {
+    const body = encodeJoinGroupRequest({
+      group: args.group,
+      memberID: args.memberID ?? "",
+      topics: args.topics,
+    });
+    const resp = await this.call({ op: OpCode.JoinGroup, body });
+    const { rest } = readStatus(resp.body);
+    return decodeJoinGroupResponse(rest);
+  }
+
+  /**
+   * Report liveness for a group member and detect rebalances.
+   * `maxWaitMs > 0` turns the call into a long-poll — the broker
+   * holds the response until a rebalance is needed or the deadline
+   * elapses. `maxWaitMs === 0` (the default) returns immediately.
+   * On `rebalanceNeeded === true`, call `joinGroup` again with the
+   * same `memberID` to pick up the new assignments.
+   */
+  async heartbeat(args: {
+    readonly group: string;
+    readonly memberID: string;
+    readonly generation: number;
+    readonly maxWaitMs?: number;
+  }): Promise<HeartbeatResponse> {
+    const body = encodeHeartbeatRequest({
+      group: args.group,
+      memberID: args.memberID,
+      generation: args.generation,
+      maxWaitMs: args.maxWaitMs ?? 0,
+    });
+    const resp = await this.call({ op: OpCode.Heartbeat, body });
+    const { rest } = readStatus(resp.body);
+    return decodeHeartbeatResponse(rest);
+  }
+
+  /**
+   * Deregister a member from a group. Clean-shutdown path —
+   * without this call the broker waits for the session-expiry
+   * deadline before reassigning this member's partitions, which
+   * stalls other members in the group.
+   */
+  async leaveGroup(args: {
+    readonly group: string;
+    readonly memberID: string;
+  }): Promise<void> {
+    const body = encodeLeaveGroupRequest(args);
+    const resp = await this.call({ op: OpCode.LeaveGroup, body });
+    // Response is just a status byte.
+    readStatus(resp.body);
   }
 
   /**
