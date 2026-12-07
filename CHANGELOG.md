@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 18 (listTopics)
+
+- `client.listTopics(): Promise<readonly TopicConfig[]>` — discovery op that returns every topic the broker knows about. Order is unspecified. The caller sees only topics its principal is allowed to see (operator principals see every topic; tenant principals see their own topics plus unowned topics).
+- `ListTopicsRequest` / `ListTopicsResponse` encode/decode. Request body is empty; response is `[u32 count]` + per-topic `[name (u32-string), partitionCount (u32), retentionMs (i64), segmentBytes (i64), account (u32-string)]`.
+- `TopicConfig` type exported from the package root.
+- Fixtures refreshed from the main repo (adds `ListTopicsRequest` and `ListTopicsResponse`).
+- Fixture-pinned conformance tests for both opcodes plus Client-level mock-broker tests covering a populated broker and an empty one.
+
 ### Added — slice 17 (acceptCodec plumbing)
 
 - `SubscribeOptions.acceptCodec` — `client.subscribe` now forwards the caller's accept codec on every inner fetch. Previously LZ4 was only reachable via raw `client.fetch`.

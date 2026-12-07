@@ -38,6 +38,7 @@ import {
   encodeHeartbeatResponse,
   encodeHighWaterResponse,
   encodeJoinGroupResponse,
+  encodeListTopicsResponse,
   encodeMetadataResponse,
   encodeProduceBatchResponse,
   encodeProduceResponse,
@@ -313,6 +314,18 @@ class MockBroker {
       sock.write(encodeFrame({ op: OpCode.CreateTopic, body: new Uint8Array([Status.OK]) }));
       return;
     }
+    if (frame.op === OpCode.ListTopics) {
+      const topics = [...this.existingTopics].map((name) => ({
+        name,
+        partitionCount: this.partitionCounts.get(name) ?? 0,
+        retentionMs: 0n,
+        segmentBytes: 0n,
+        account: "",
+      }));
+      const body = new Uint8Array([Status.OK, ...encodeListTopicsResponse({ topics })]);
+      sock.write(encodeFrame({ op: OpCode.ListTopics, body }));
+      return;
+    }
     sock.destroy();
   }
 }
@@ -402,6 +415,22 @@ describe("Client", () => {
     broker.setTopic("already", 1);
     client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
     await expect(client.createTopic({ name: "already" })).rejects.toBeInstanceOf(TopicExistsError);
+  });
+
+  it("listTopics returns every known topic with its partition count", async () => {
+    broker.setTopic("events", 4);
+    broker.setTopic("audit", 1);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const topics = await client.listTopics();
+    const byName = new Map(topics.map((t) => [t.name, t]));
+    expect(byName.get("events")?.partitionCount).toBe(4);
+    expect(byName.get("audit")?.partitionCount).toBe(1);
+  });
+
+  it("listTopics on an empty broker returns an empty list", async () => {
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const topics = await client.listTopics();
+    expect(topics).toHaveLength(0);
   });
 
   it("joinGroup receives assigned member-id, generation, and assignments", async () => {

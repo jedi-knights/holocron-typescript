@@ -30,6 +30,8 @@ import {
   decodeJoinGroupRequest,
   decodeJoinGroupResponse,
   decodeLeaveGroupRequest,
+  decodeListTopicsRequest,
+  decodeListTopicsResponse,
   decodeMetadataRequest,
   decodeMetadataResponse,
   decodeProduceBatchRequest,
@@ -48,6 +50,8 @@ import {
   encodeJoinGroupRequest,
   encodeJoinGroupResponse,
   encodeLeaveGroupRequest,
+  encodeListTopicsRequest,
+  encodeListTopicsResponse,
   encodeMetadataRequest,
   encodeMetadataResponse,
   encodeProduceBatchRequest,
@@ -562,6 +566,65 @@ describe("LeaveGroupRequest conformance", () => {
     const decoded = decodeLeaveGroupRequest(wantBytes);
     expect(decoded.group).toBe(fixture.struct.Group);
     expect(decoded.memberID).toBe(fixture.struct.MemberID);
+  });
+});
+
+interface FixtureTopicConfig {
+  readonly Name: string;
+  readonly PartitionCount: number;
+  readonly RetentionMs: number;
+  readonly SegmentBytes: number;
+  readonly Account: string;
+}
+
+describe("ListTopicsRequest conformance", () => {
+  const fixture = requireFixture("ListTopicsRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence (empty body)", () => {
+    const got = encodeListTopicsRequest();
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeListTopicsRequest(wantBytes);
+    expect(decoded).toEqual({});
+  });
+});
+
+describe("ListTopicsResponse conformance", () => {
+  const fixture = requireFixture("ListTopicsResponse");
+  const wantBytes = fromHex(fixture.hex);
+  const topics = fixture.struct.Topics as readonly FixtureTopicConfig[];
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeListTopicsResponse({
+      topics: topics.map((t) => ({
+        name: t.Name,
+        partitionCount: t.PartitionCount,
+        retentionMs: BigInt(t.RetentionMs),
+        segmentBytes: BigInt(t.SegmentBytes),
+        account: t.Account,
+      })),
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeListTopicsResponse(wantBytes);
+    expect(decoded.topics).toHaveLength(topics.length);
+    for (let i = 0; i < topics.length; i++) {
+      const got = decoded.topics[i];
+      const want = topics[i];
+      if (got === undefined || want === undefined) {
+        throw new Error(`missing topic at index ${i}`);
+      }
+      expect(got.name).toBe(want.Name);
+      expect(got.partitionCount).toBe(want.PartitionCount);
+      expect(got.retentionMs).toBe(BigInt(want.RetentionMs));
+      expect(got.segmentBytes).toBe(BigInt(want.SegmentBytes));
+      expect(got.account).toBe(want.Account);
+    }
   });
 });
 
