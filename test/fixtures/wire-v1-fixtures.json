@@ -177,7 +177,9 @@
       "struct": {
         "Group": "analytics",
         "MemberID": "",
-        "Topics": ["events"]
+        "Topics": [
+          "events"
+        ]
       },
       "hex": "00000009616e616c79746963730000000000000001000000066576656e7473"
     },
