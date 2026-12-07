@@ -20,6 +20,7 @@ import {
   type CreateTopicRequest,
   type DescribeGroupResponse,
   type Frame,
+  type GroupOffsetEntry,
   type GroupSummary,
   type HeartbeatResponse,
   type JoinGroupResponse,
@@ -31,6 +32,7 @@ import {
   decodeHeartbeatResponse,
   decodeHighWaterResponse,
   decodeJoinGroupResponse,
+  decodeListGroupOffsetsResponse,
   decodeListGroupsResponse,
   decodeListTopicsResponse,
   decodeMetadataResponse,
@@ -46,6 +48,7 @@ import {
   encodeHighWaterRequest,
   encodeJoinGroupRequest,
   encodeLeaveGroupRequest,
+  encodeListGroupOffsetsRequest,
   encodeListGroupsRequest,
   encodeListTopicsRequest,
   encodeMetadataRequest,
@@ -734,6 +737,21 @@ export class Client {
     const body = encodeDeleteGroupRequest({ group });
     const resp = await this.call({ op: OpCode.DeleteGroup, body });
     readStatus(resp.body);
+  }
+
+  /**
+   * Enumerate a consumer group's committed cursor across every
+   * (topic, partition) it has touched. Each entry also carries
+   * the partition's current high-water, so operators can derive
+   * lag = `highWater - committed` without a second round-trip.
+   * `committed === -1n` (NoOffset) means the partition was
+   * assigned but never committed.
+   */
+  async listGroupOffsets(group: string): Promise<readonly GroupOffsetEntry[]> {
+    const body = encodeListGroupOffsetsRequest({ group });
+    const resp = await this.call({ op: OpCode.ListGroupOffsets, body });
+    const { rest } = readStatus(resp.body);
+    return decodeListGroupOffsetsResponse(rest).entries;
   }
 
   /**

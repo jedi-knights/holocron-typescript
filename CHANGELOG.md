@@ -6,6 +6,15 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 23 (listGroupOffsets)
+
+- `client.listGroupOffsets(group): Promise<readonly GroupOffsetEntry[]>` — enumerate a consumer group's committed cursor across every `(topic, partition)` it has touched. Each entry also carries the partition's current high-water, so operators can derive `lag = highWater - committed` without a second round-trip.
+- `committed === -1n` (`NoOffset`) means the partition was assigned but never committed.
+- `ListGroupOffsetsRequest` / `ListGroupOffsetsResponse` encode/decode. Request body is `group (u32-string)`; response is `[u32 count]` + per entry `[topic (u32-string), partition (u32), committed (i64), highWater (i64)]`.
+- `GroupOffsetEntry` type exported from the package root.
+- Fixtures refreshed from the main repo (adds `ListGroupOffsetsRequest` and `ListGroupOffsetsResponse`).
+- Fixture-pinned conformance tests plus Client-level mock-broker tests covering caught-up / lagging / never-committed cursor states.
+
 ### Added — slice 22 (deleteGroup)
 
 - `client.deleteGroup(name)` — irreversible removal of a consumer group from the broker's registry. Discards committed offsets, member registry, and assignments. Completes group-admin CRUD alongside `listGroups` and `describeGroup`.
