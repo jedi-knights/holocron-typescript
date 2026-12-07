@@ -39,6 +39,7 @@ import {
   UnknownTopicError,
   VersionMismatchError,
 } from "./errors.js";
+import { decodeLz4Block } from "./lz4.js";
 
 /**
  * Current WireVersion byte the client advertises in HandshakeRequest.
@@ -1039,15 +1040,23 @@ export function encodeFetchResponse(resp: FetchResponse): Uint8Array {
 export function decodeFetchResponse(body: Uint8Array): FetchResponse {
   const r = new Reader(body);
   const codec = r.readUint8() as Codec;
-  if (codec !== Codec.None) {
+  let payload: Reader;
+  if (codec === Codec.None) {
+    payload = r;
+  } else if (codec === Codec.LZ4) {
+    const uncompressedLen = r.readUint32();
+    const compressed = r.readBytes(r.remaining);
+    const inflated = decodeLz4Block(compressed, uncompressedLen);
+    payload = new Reader(inflated);
+  } else {
     throw new ProtocolError(
-      `FetchResponse decoder only supports codec=None (got 0x${codec.toString(16)}) — LZ4 support is deferred`,
+      `FetchResponse decoder: unknown codec 0x${(codec as number).toString(16)}`,
     );
   }
-  const count = r.readUint32();
+  const count = payload.readUint32();
   const records: WireRecord[] = [];
   for (let i = 0; i < count; i++) {
-    records.push(decodeFramedRecord(r));
+    records.push(decodeFramedRecord(payload));
   }
   return { codec, records };
 }
