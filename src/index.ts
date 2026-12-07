@@ -60,6 +60,9 @@ export { ConsumerGroupSession } from "./consumer-group.js";
 
 export type {
   AssignmentEntry,
+  ClusterMember,
+  ClusterMembersRequest,
+  ClusterMembersResponse,
   ClusterStatusRequest,
   ClusterStatusResponse,
   CommitRequest,
@@ -103,6 +106,8 @@ export type {
 export {
   Codec,
   CredentialKind,
+  decodeClusterMembersRequest,
+  decodeClusterMembersResponse,
   decodeClusterStatusRequest,
   decodeClusterStatusResponse,
   decodeCommitRequest,
@@ -138,6 +143,8 @@ export {
   decodeProduceResponse,
   decodeUpdateTopicConfigRequest,
   decodeWireRecord,
+  encodeClusterMembersRequest,
+  encodeClusterMembersResponse,
   encodeClusterStatusRequest,
   encodeClusterStatusResponse,
   encodeCommitRequest,

@@ -37,6 +37,7 @@ import {
   decodeProduceBatchRequest,
   decodeProduceRequest,
   decodeUpdateTopicConfigRequest,
+  encodeClusterMembersResponse,
   encodeClusterStatusResponse,
   encodeDescribeGroupResponse,
   encodeFetchResponse,
@@ -105,6 +106,10 @@ class MockBroker {
     leaderID: string;
     leaderAddr: string;
   } = { nodeID: "node-mock", isLeader: true, leaderID: "node-mock", leaderAddr: "127.0.0.1:9094" };
+  /** Test-only voter roster returned by ClusterMembers. */
+  clusterMembers: readonly { id: string; addr: string }[] = [
+    { id: "node-mock", addr: "127.0.0.1:9094" },
+  ];
   /**
    * Install a canned HeartbeatResponse — subsequent heartbeats
    * return this value (default: rebalanceNeeded=false).
@@ -387,6 +392,14 @@ class MockBroker {
       sock.write(encodeFrame({ op: OpCode.ClusterStatus, body }));
       return;
     }
+    if (frame.op === OpCode.ClusterMembers) {
+      const body = new Uint8Array([
+        Status.OK,
+        ...encodeClusterMembersResponse({ members: this.clusterMembers }),
+      ]);
+      sock.write(encodeFrame({ op: OpCode.ClusterMembers, body }));
+      return;
+    }
     if (frame.op === OpCode.UpdateTopicConfig) {
       const req = decodeUpdateTopicConfigRequest(frame.body);
       if (!this.existingTopics.has(req.name)) {
@@ -587,6 +600,25 @@ describe("Client", () => {
     expect(got.isLeader).toBe(false);
     expect(got.leaderID).toBe("node-1");
     expect(got.leaderAddr).toBe("10.0.0.1:9094");
+  });
+
+  it("clusterMembers returns the current Raft voter roster", async () => {
+    broker.clusterMembers = [
+      { id: "node-1", addr: "10.0.0.1:9094" },
+      { id: "node-2", addr: "10.0.0.2:9094" },
+      { id: "node-3", addr: "10.0.0.3:9094" },
+    ];
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const members = await client.clusterMembers();
+    expect(members.map((m) => m.id)).toEqual(["node-1", "node-2", "node-3"]);
+    expect(members[1]?.addr).toBe("10.0.0.2:9094");
+  });
+
+  it("clusterMembers on a single-node cluster returns one voter", async () => {
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const members = await client.clusterMembers();
+    expect(members).toHaveLength(1);
+    expect(members[0]?.id).toBe("node-mock");
   });
 
   it("clusterStatus carries through the self-leader case", async () => {

@@ -1064,6 +1064,66 @@ export function decodeDeleteGroupRequest(body: Uint8Array): DeleteGroupRequest {
 }
 
 // ----------------------------------------------------------------------------
+// ClusterMembersRequest / ClusterMembersResponse
+// ----------------------------------------------------------------------------
+
+/** One voter in the Raft configuration — id plus its RPC address. */
+export interface ClusterMember {
+  readonly id: string;
+  readonly addr: string;
+}
+
+/**
+ * Ask any broker for the current Raft voter roster. Request body
+ * is empty; the call is routed locally so any node can serve it.
+ * Pair with `ClusterStatus` to see both the roster and who the
+ * respondent thinks the leader is.
+ */
+export interface ClusterMembersRequest {
+  readonly _marker?: never;
+}
+
+export function encodeClusterMembersRequest(_req: ClusterMembersRequest = {}): Uint8Array {
+  return new Uint8Array(0);
+}
+
+export function decodeClusterMembersRequest(_body: Uint8Array): ClusterMembersRequest {
+  return {};
+}
+
+/**
+ * The voter roster.
+ *
+ * Body layout:
+ *   count(u32) | per voter: id(u32-string) | addr(u32-string)
+ */
+export interface ClusterMembersResponse {
+  readonly members: readonly ClusterMember[];
+}
+
+export function encodeClusterMembersResponse(resp: ClusterMembersResponse): Uint8Array {
+  const w = new Writer();
+  w.writeUint32(resp.members.length);
+  for (const m of resp.members) {
+    w.writeLongString(m.id);
+    w.writeLongString(m.addr);
+  }
+  return w.toBytes();
+}
+
+export function decodeClusterMembersResponse(body: Uint8Array): ClusterMembersResponse {
+  const r = new Reader(body);
+  const count = r.readUint32();
+  const members: ClusterMember[] = [];
+  for (let i = 0; i < count; i++) {
+    const id = r.readLongString();
+    const addr = r.readLongString();
+    members.push({ id, addr });
+  }
+  return { members };
+}
+
+// ----------------------------------------------------------------------------
 // ClusterStatusRequest / ClusterStatusResponse
 // ----------------------------------------------------------------------------
 

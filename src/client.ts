@@ -16,6 +16,7 @@ import { DefaultPartitioner, type Partitioner } from "./partitioner.js";
 import type { Header, PartitionRef, Record } from "./record.js";
 import { type TlsTransportOptions, type Transport, connectTcp, connectTls } from "./transport.js";
 import {
+  type ClusterMember,
   type ClusterStatusResponse,
   Codec,
   type CreateTopicRequest,
@@ -28,6 +29,7 @@ import {
   OpCode,
   type TopicConfig,
   type WireRecord,
+  decodeClusterMembersResponse,
   decodeClusterStatusResponse,
   decodeDescribeGroupResponse,
   decodeFetchResponse,
@@ -40,6 +42,7 @@ import {
   decodeMetadataResponse,
   decodeProduceBatchResponse,
   decodeProduceResponse,
+  encodeClusterMembersRequest,
   encodeClusterStatusRequest,
   encodeCommitRequest,
   encodeCreateTopicRequest,
@@ -722,6 +725,19 @@ export class Client {
     const resp = await this.call({ op: OpCode.ClusterStatus, body });
     const { rest } = readStatus(resp.body);
     return decodeClusterStatusResponse(rest);
+  }
+
+  /**
+   * Fetch the current Raft voter roster. Returns an id + address
+   * tuple per voter. Any broker can serve this — the call is
+   * routed locally. Pair with `clusterStatus` to see both the
+   * roster and who the respondent thinks the leader is.
+   */
+  async clusterMembers(): Promise<readonly ClusterMember[]> {
+    const body = encodeClusterMembersRequest();
+    const resp = await this.call({ op: OpCode.ClusterMembers, body });
+    const { rest } = readStatus(resp.body);
+    return decodeClusterMembersResponse(rest).members;
   }
 
   /**
