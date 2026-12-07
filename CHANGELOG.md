@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 22 (deleteGroup)
+
+- `client.deleteGroup(name)` — irreversible removal of a consumer group from the broker's registry. Discards committed offsets, member registry, and assignments. Completes group-admin CRUD alongside `listGroups` and `describeGroup`.
+- `DeleteGroupRequest` encode/decode. Body is a single `u32-string` group name; response is a bare Status byte via the frame layer.
+- Fixtures refreshed from the main repo (adds `DeleteGroupRequest`).
+- Fixture-pinned conformance test plus Client-level mock-broker test covering the happy path.
+
 ### Added — slice 21 (describeGroup)
 
 - `client.describeGroup(group): Promise<DescribeGroupResponse>` — per-group detail over OpCode 0x15. Returns the group's name, current generation, subscription, and each member's assigned partitions. Pair with `listGroups` for operator-style observability.

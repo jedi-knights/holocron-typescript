@@ -22,6 +22,7 @@ import {
   Writer,
   decodeCommitRequest,
   decodeCreateTopicRequest,
+  decodeDeleteGroupRequest,
   decodeDeleteTopicRequest,
   decodeDescribeGroupRequest,
   decodeFetchRequest,
@@ -368,6 +369,22 @@ class MockBroker {
       sock.write(encodeFrame({ op: OpCode.DeleteTopic, body: new Uint8Array([Status.OK]) }));
       return;
     }
+    if (frame.op === OpCode.DeleteGroup) {
+      const req = decodeDeleteGroupRequest(frame.body);
+      if (!this.groups.has(req.group) && !this.groupDetail.has(req.group)) {
+        sock.write(
+          encodeFrame({
+            op: OpCode.DeleteGroup,
+            body: errBody(Status.UnknownMember, req.group),
+          }),
+        );
+        return;
+      }
+      this.groups.delete(req.group);
+      this.groupDetail.delete(req.group);
+      sock.write(encodeFrame({ op: OpCode.DeleteGroup, body: new Uint8Array([Status.OK]) }));
+      return;
+    }
     if (frame.op === OpCode.DescribeGroup) {
       const req = decodeDescribeGroupRequest(frame.body);
       const detail = this.groupDetail.get(req.group);
@@ -549,6 +566,15 @@ describe("Client", () => {
     client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
     const groups = await client.listGroups();
     expect(groups).toHaveLength(0);
+  });
+
+  it("deleteGroup removes a group so subsequent listGroups omits it", async () => {
+    broker.setGroup("analytics", 7, 3, ["events"]);
+    broker.setGroup("backfill", 1, 1, ["events"]);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await client.deleteGroup("backfill");
+    const groups = await client.listGroups();
+    expect(groups.map((g) => g.name).sort()).toEqual(["analytics"]);
   });
 
   it("describeGroup returns full per-member detail for the named group", async () => {
