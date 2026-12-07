@@ -26,6 +26,7 @@ import {
   decodeMetadataResponse,
   decodeProduceBatchResponse,
   decodeProduceResponse,
+  encodeCommitRequest,
   encodeCreateTopicRequest,
   encodeFetchRequest,
   encodeHighWaterRequest,
@@ -534,6 +535,28 @@ export class Client {
     const resp = await this.call({ op: OpCode.HighWater, body });
     const { rest } = readStatus(resp.body);
     return decodeHighWaterResponse(rest).highWater;
+  }
+
+  /**
+   * Persist a consumer-group offset. After a successful commit,
+   * a subsequent process restart can resume reading from
+   * `offset + 1` on this `(group, topic, partition)` triple.
+   *
+   * Caller is responsible for picking the right offset — usually
+   * the offset of the last fully-processed record plus one. The
+   * broker does not inspect the offset's validity against the
+   * log; stale or future offsets are accepted as-is.
+   */
+  async commit(args: {
+    readonly group: string;
+    readonly topic: string;
+    readonly partition: number;
+    readonly offset: bigint;
+  }): Promise<void> {
+    const body = encodeCommitRequest(args);
+    const resp = await this.call({ op: OpCode.Commit, body });
+    // Response is just a status byte — readStatus throws on non-OK.
+    readStatus(resp.body);
   }
 
   /**

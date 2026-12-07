@@ -18,6 +18,7 @@ import {
   type Codec,
   type CredentialKind,
   WIRE_VERSION,
+  decodeCommitRequest,
   decodeCreateTopicRequest,
   decodeFetchRequest,
   decodeFetchResponse,
@@ -30,6 +31,7 @@ import {
   decodeProduceBatchResponse,
   decodeProduceRequest,
   decodeProduceResponse,
+  encodeCommitRequest,
   encodeCreateTopicRequest,
   encodeFetchRequest,
   encodeFetchResponse,
@@ -387,6 +389,29 @@ describe("ProduceBatchResponse conformance", () => {
     const decoded = decodeProduceBatchResponse(wantBytes);
     expect(decoded.baseOffset).toBe(BigInt(fixture.struct.BaseOffset as number));
     expect(decoded.count).toBe(fixture.struct.Count);
+  });
+});
+
+describe("CommitRequest conformance", () => {
+  const fixture = requireFixture("CommitRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeCommitRequest({
+      group: fixture.struct.Group as string,
+      topic: fixture.struct.Topic as string,
+      partition: fixture.struct.Partition as number,
+      offset: BigInt(fixture.struct.Offset as number),
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeCommitRequest(wantBytes);
+    expect(decoded.group).toBe(fixture.struct.Group);
+    expect(decoded.topic).toBe(fixture.struct.Topic);
+    expect(decoded.partition).toBe(fixture.struct.Partition);
+    expect(decoded.offset).toBe(BigInt(fixture.struct.Offset as number));
   });
 });
 

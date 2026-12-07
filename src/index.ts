@@ -50,6 +50,7 @@ export type {
 export { Client } from "./client.js";
 
 export type {
+  CommitRequest,
   CreateTopicRequest,
   FetchRequest,
   FetchResponse,
@@ -70,6 +71,7 @@ export type {
 export {
   Codec,
   CredentialKind,
+  decodeCommitRequest,
   decodeCreateTopicRequest,
   decodeFetchRequest,
   decodeFetchResponse,
@@ -86,6 +88,7 @@ export {
   decodeProduceRequest,
   decodeProduceResponse,
   decodeWireRecord,
+  encodeCommitRequest,
   encodeCreateTopicRequest,
   encodeFetchRequest,
   encodeFetchResponse,

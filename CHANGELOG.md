@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 12 (Commit opcode)
+
+- `CommitRequest` encode/decode. Body layout: `group(u32-string) | topic(u32-string) | partition(u32) | offset(i64)`. Response is a bare Status byte via the frame layer.
+- `client.commit({ group, topic, partition, offset })` persists a consumer-group offset. After a successful commit, a subsequent process restart can resume reading from `offset + 1` on that `(group, topic, partition)` triple.
+- Refreshed fixtures from the main repo (adds `CommitRequest`).
+- Fixture-pinned conformance test + Client-level integration test covering overwrite-on-same-partition + per-partition isolation.
+
 ### Added — slice 11 (Producer linger)
 
 - `Client.connect({ lingerMs, lingerMaxRecords? })` opts the client into producer linger. When `lingerMs > 0`, individual `publish` calls accumulate per partition and flush as a single `publishBatch` after the window elapses — or earlier if the buffer hits `lingerMaxRecords` (default 1024).
