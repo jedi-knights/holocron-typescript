@@ -1064,6 +1064,63 @@ export function decodeDeleteGroupRequest(body: Uint8Array): DeleteGroupRequest {
 }
 
 // ----------------------------------------------------------------------------
+// ClusterStatusRequest / ClusterStatusResponse
+// ----------------------------------------------------------------------------
+
+/**
+ * Ask the broker to report its Raft leader view. Request body is
+ * empty. Each broker answers from its own perspective — hitting
+ * different brokers can produce different views during elections.
+ */
+export interface ClusterStatusRequest {
+  readonly _marker?: never;
+}
+
+export function encodeClusterStatusRequest(_req: ClusterStatusRequest = {}): Uint8Array {
+  return new Uint8Array(0);
+}
+
+export function decodeClusterStatusRequest(_body: Uint8Array): ClusterStatusRequest {
+  return {};
+}
+
+/**
+ * The responding broker's Raft view. `nodeID` is this broker's id;
+ * `isLeader` reports whether it currently holds leadership;
+ * `leaderID` / `leaderAddr` name the leader it last observed —
+ * both may be empty during an election or when this broker is not
+ * part of a cluster.
+ *
+ * Body layout:
+ *   nodeID(u32-string) | isLeader(u8) | leaderID(u32-string)
+ *   | leaderAddr(u32-string)
+ */
+export interface ClusterStatusResponse {
+  readonly nodeID: string;
+  readonly isLeader: boolean;
+  readonly leaderID: string;
+  readonly leaderAddr: string;
+}
+
+export function encodeClusterStatusResponse(resp: ClusterStatusResponse): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(resp.nodeID);
+  w.writeUint8(resp.isLeader ? 1 : 0);
+  w.writeLongString(resp.leaderID);
+  w.writeLongString(resp.leaderAddr);
+  return w.toBytes();
+}
+
+export function decodeClusterStatusResponse(body: Uint8Array): ClusterStatusResponse {
+  const r = new Reader(body);
+  const nodeID = r.readLongString();
+  const isLeader = r.readUint8() !== 0;
+  const leaderID = r.readLongString();
+  const leaderAddr = r.readLongString();
+  return { nodeID, isLeader, leaderID, leaderAddr };
+}
+
+// ----------------------------------------------------------------------------
 // DescribeGroupRequest / DescribeGroupResponse
 // ----------------------------------------------------------------------------
 

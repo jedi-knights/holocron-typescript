@@ -18,6 +18,8 @@ import {
   type Codec,
   type CredentialKind,
   WIRE_VERSION,
+  decodeClusterStatusRequest,
+  decodeClusterStatusResponse,
   decodeCommitRequest,
   decodeCreateTopicRequest,
   decodeDeleteGroupRequest,
@@ -47,6 +49,8 @@ import {
   decodeProduceRequest,
   decodeProduceResponse,
   decodeUpdateTopicConfigRequest,
+  encodeClusterStatusRequest,
+  encodeClusterStatusResponse,
   encodeCommitRequest,
   encodeCreateTopicRequest,
   encodeDeleteGroupRequest,
@@ -380,6 +384,44 @@ describe("UpdateTopicConfigRequest conformance", () => {
     expect(decoded.name).toBe(fixture.struct.Name);
     expect(decoded.retentionMs).toBe(BigInt(fixture.struct.RetentionMs as number));
     expect(decoded.segmentBytes).toBe(BigInt(fixture.struct.SegmentBytes as number));
+  });
+});
+
+describe("ClusterStatusRequest conformance", () => {
+  const fixture = requireFixture("ClusterStatusRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence (empty body)", () => {
+    const got = encodeClusterStatusRequest();
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeClusterStatusRequest(wantBytes);
+    expect(decoded).toEqual({});
+  });
+});
+
+describe("ClusterStatusResponse conformance", () => {
+  const fixture = requireFixture("ClusterStatusResponse");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeClusterStatusResponse({
+      nodeID: fixture.struct.NodeID as string,
+      isLeader: fixture.struct.IsLeader as boolean,
+      leaderID: fixture.struct.LeaderID as string,
+      leaderAddr: fixture.struct.LeaderAddr as string,
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeClusterStatusResponse(wantBytes);
+    expect(decoded.nodeID).toBe(fixture.struct.NodeID);
+    expect(decoded.isLeader).toBe(fixture.struct.IsLeader);
+    expect(decoded.leaderID).toBe(fixture.struct.LeaderID);
+    expect(decoded.leaderAddr).toBe(fixture.struct.LeaderAddr);
   });
 });
 
