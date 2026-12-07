@@ -21,6 +21,8 @@ import {
   decodeCommitRequest,
   decodeCreateTopicRequest,
   decodeDeleteTopicRequest,
+  decodeDescribeGroupRequest,
+  decodeDescribeGroupResponse,
   decodeFetchRequest,
   decodeFetchResponse,
   decodeHandshakeRequest,
@@ -44,6 +46,8 @@ import {
   encodeCommitRequest,
   encodeCreateTopicRequest,
   encodeDeleteTopicRequest,
+  encodeDescribeGroupRequest,
+  encodeDescribeGroupResponse,
   encodeFetchRequest,
   encodeFetchResponse,
   encodeHandshakeRequest,
@@ -701,6 +705,77 @@ describe("ListGroupsResponse conformance", () => {
       expect(got.generation).toBe(want.Generation);
       expect(got.memberCount).toBe(want.MemberCount);
       expect([...got.topics]).toEqual([...want.Topics]);
+    }
+  });
+});
+
+interface FixturePartitionRef {
+  readonly Topic: string;
+  readonly Index: number;
+}
+
+interface FixtureMemberAssignment {
+  readonly MemberID: string;
+  readonly Partitions: readonly FixturePartitionRef[];
+}
+
+describe("DescribeGroupRequest conformance", () => {
+  const fixture = requireFixture("DescribeGroupRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeDescribeGroupRequest({ group: fixture.struct.Group as string });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeDescribeGroupRequest(wantBytes);
+    expect(decoded.group).toBe(fixture.struct.Group);
+  });
+});
+
+describe("DescribeGroupResponse conformance", () => {
+  const fixture = requireFixture("DescribeGroupResponse");
+  const wantBytes = fromHex(fixture.hex);
+  const members = fixture.struct.Members as readonly FixtureMemberAssignment[];
+  const topics = fixture.struct.Topics as readonly string[];
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeDescribeGroupResponse({
+      name: fixture.struct.Name as string,
+      generation: fixture.struct.Generation as number,
+      topics,
+      members: members.map((m) => ({
+        memberID: m.MemberID,
+        partitions: m.Partitions.map((p) => ({ topic: p.Topic, partition: p.Index })),
+      })),
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeDescribeGroupResponse(wantBytes);
+    expect(decoded.name).toBe(fixture.struct.Name);
+    expect(decoded.generation).toBe(fixture.struct.Generation);
+    expect([...decoded.topics]).toEqual([...topics]);
+    expect(decoded.members).toHaveLength(members.length);
+    for (let i = 0; i < members.length; i++) {
+      const got = decoded.members[i];
+      const want = members[i];
+      if (got === undefined || want === undefined) {
+        throw new Error(`missing member at index ${i}`);
+      }
+      expect(got.memberID).toBe(want.MemberID);
+      expect(got.partitions).toHaveLength(want.Partitions.length);
+      for (let j = 0; j < want.Partitions.length; j++) {
+        const gp = got.partitions[j];
+        const wp = want.Partitions[j];
+        if (gp === undefined || wp === undefined) {
+          throw new Error(`missing partition at index ${j}`);
+        }
+        expect(gp.topic).toBe(wp.Topic);
+        expect(gp.partition).toBe(wp.Index);
+      }
     }
   });
 });
