@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 14 (ConsumerGroupSession facade)
+
+- `ConsumerGroupSession` class in `src/consumer-group.ts` — stateful wrapper over the three wire-level consumer-group opcodes. Owns the group identity (`memberID` + `generation`) and runs a background heartbeat loop so callers only think about assignments and offsets.
+- `ConsumerGroupSession.start(client, { group, topics, heartbeatMaxWaitMs?, heartbeatIntervalMs? })` joins the group and returns a ready session. The heartbeat loop long-polls with `heartbeatMaxWaitMs` (default 30 s) and auto-rejoins on `rebalanceNeeded`.
+- `session.onRebalance(cb)` — register a callback fired after each rebalance-triggered rejoin with the fresh assignments.
+- `session.assignments` / `session.generation` — read current state (mutates on rebalance).
+- `session.commit(topic, partition, offset)` — group-prefilled wrapper over `client.commit`.
+- `session.close()` — leaves the group and stops the heartbeat loop. Idempotent.
+- Fetching is NOT driven by the session today — callers run their own `fetch` / `subscribe` loop against `session.assignments`.
+- Tests cover: start populates memberID/generation/assignments, commit routes through the session's group, rebalance signal triggers rejoin + onRebalance callback with updated assignments, close calls leaveGroup, double-close is idempotent.
+
 ### Added — slice 13 (Consumer-group wire ops)
 
 - `JoinGroupRequest` / `JoinGroupResponse` encode/decode. Members pass an empty `memberID` on first join (broker assigns one) or their prior assigned ID when rejoining after a rebalance signal. Response carries the assigned ID, the current `generation`, and per-partition assignments with each partition's committed offset — `-1n` (`NoOffset`) for partitions never committed under this group.
