@@ -27,6 +27,7 @@ import {
   type HeartbeatResponse,
   type JoinGroupResponse,
   OpCode,
+  type SegmentInfo,
   type TopicConfig,
   type WireRecord,
   decodeClusterMembersResponse,
@@ -38,6 +39,7 @@ import {
   decodeJoinGroupResponse,
   decodeListGroupOffsetsResponse,
   decodeListGroupsResponse,
+  decodeListSegmentsResponse,
   decodeListTopicsResponse,
   decodeMetadataResponse,
   decodeProduceBatchResponse,
@@ -57,6 +59,7 @@ import {
   encodeLeaveGroupRequest,
   encodeListGroupOffsetsRequest,
   encodeListGroupsRequest,
+  encodeListSegmentsRequest,
   encodeListTopicsRequest,
   encodeMetadataRequest,
   encodeProduceBatchRequest,
@@ -763,6 +766,21 @@ export class Client {
     const body = encodeRemoveVoterRequest({ id });
     const resp = await this.call({ op: OpCode.RemoveVoter, body });
     readStatus(resp.body);
+  }
+
+  /**
+   * Enumerate the on-disk segment manifest for `(topic, partition)`.
+   * Segments are returned in ascending base-offset order; the
+   * highest-base entry is the broker's currently active segment.
+   * Each entry carries the \`.log\` / \`.idx\` sizes captured under the
+   * partition mutex, so backup / mirror tools can read a
+   * self-consistent prefix bounded by those sizes.
+   */
+  async listSegments(topic: string, partition: number): Promise<readonly SegmentInfo[]> {
+    const body = encodeListSegmentsRequest({ topic, partition });
+    const resp = await this.call({ op: OpCode.ListSegments, body });
+    const { rest } = readStatus(resp.body);
+    return decodeListSegmentsResponse(rest).segments;
   }
 
   /**
