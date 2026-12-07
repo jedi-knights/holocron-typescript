@@ -24,7 +24,7 @@
  */
 
 import type { Client } from "./client.js";
-import type { AssignmentEntry } from "./wire.js";
+import type { AssignmentEntry, WireRecord } from "./wire.js";
 
 /** Options for `ConsumerGroupSession.start`. */
 export interface ConsumerGroupSessionOptions {
@@ -51,6 +51,44 @@ export interface ConsumerGroupSessionOptions {
 
 /** Callback type for rebalance notifications. */
 export type RebalanceHandler = (assignments: readonly AssignmentEntry[]) => void;
+
+/** Context passed to the consume handler alongside each record. */
+export interface ConsumeContext {
+  readonly topic: string;
+  readonly partition: number;
+}
+
+/**
+ * The per-record callback invoked by `session.consume`. The record
+ * is committed after the handler resolves successfully. A thrown
+ * exception (or rejected promise) stops the consume loop and
+ * propagates the error to `consume`'s returned promise — the record
+ * is NOT committed in that case, so the next consume on the same
+ * group will retry it.
+ */
+export type ConsumeHandler = (record: WireRecord, ctx: ConsumeContext) => void | Promise<void>;
+
+/** Options for `session.consume`. */
+export interface ConsumeOptions {
+  readonly handler: ConsumeHandler;
+  /** Records per inner fetch call. Default 32. */
+  readonly batchSize?: number;
+  /** Long-poll wait budget per fetch, in ms. Default 500. */
+  readonly maxWaitMs?: number;
+  /**
+   * Stop when every partition reports an empty fetch in the same
+   * pass. Useful for drain-and-exit workloads (ETL batch, tests).
+   * Default `false` — the loop long-polls indefinitely until the
+   * signal aborts.
+   */
+  readonly stopAtHighWater?: boolean;
+  /**
+   * Abort the loop cleanly. Any in-flight fetch finishes; the
+   * handler for the record it returned is skipped if the signal
+   * is already aborted by then.
+   */
+  readonly signal?: AbortSignal;
+}
 
 /**
  * A live consumer-group session. Construct via the static
@@ -136,6 +174,76 @@ export class ConsumerGroupSession {
    */
   async commit(topic: string, partition: number, offset: bigint): Promise<void> {
     await this.client.commit({ group: this.group, topic, partition, offset });
+  }
+
+  /**
+   * Fetch, invoke the handler, and commit — one record at a time,
+   * sequentially across the current `assignments`. Records inside
+   * one partition are strictly ordered; partitions interleave per
+   * round-robin pass.
+   *
+   * The commit happens AFTER the handler resolves, so a handler
+   * throw rolls the record back (the next consume call on the same
+   * group will retry it). Rebalances are honoured between passes:
+   * if `.assignments` changes under us, the next round-robin pass
+   * sees the new list.
+   *
+   * Set `stopAtHighWater: true` for drain-and-exit workloads
+   * (ETL batch, tests); otherwise the loop long-polls indefinitely
+   * until the `signal` aborts.
+   *
+   * Starting position per partition: the `committedOffset + 1` from
+   * the current assignment, or 0 when `committedOffset === -1n`
+   * (never committed under this group).
+   */
+  async consume(opts: ConsumeOptions): Promise<void> {
+    const batchSize = opts.batchSize ?? 32;
+    const maxWaitMs = opts.maxWaitMs ?? 500;
+    /** Per-partition cursor. Key: `topic#partition`. */
+    const cursors = new Map<string, bigint>();
+    /** Seed a cursor for an assignment the loop hasn't seen yet. */
+    const seed = (a: AssignmentEntry): bigint => {
+      const key = `${a.topic}#${a.partition}`;
+      const existing = cursors.get(key);
+      if (existing !== undefined) {
+        return existing;
+      }
+      const start = a.committedOffset === -1n ? 0n : a.committedOffset + 1n;
+      cursors.set(key, start);
+      return start;
+    };
+
+    while (!this.closed && !(opts.signal?.aborted ?? false)) {
+      const snapshot = this.currentAssignments;
+      let sawAnyRecord = false;
+      for (const a of snapshot) {
+        if (opts.signal?.aborted ?? false) {
+          return;
+        }
+        const fromOffset = seed(a);
+        const result = await this.client.fetch(a.topic, a.partition, {
+          fromOffset,
+          maxRecords: batchSize,
+          maxWaitMs,
+        });
+        if (result.records.length === 0) {
+          continue;
+        }
+        sawAnyRecord = true;
+        for (const rec of result.records) {
+          if (opts.signal?.aborted ?? false) {
+            return;
+          }
+          await opts.handler(rec, { topic: a.topic, partition: a.partition });
+          // Handler succeeded — commit and advance.
+          await this.commit(a.topic, a.partition, rec.offset);
+          cursors.set(`${a.topic}#${a.partition}`, rec.offset + 1n);
+        }
+      }
+      if (!sawAnyRecord && opts.stopAtHighWater === true) {
+        return;
+      }
+    }
   }
 
   /**

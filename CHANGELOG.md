@@ -6,6 +6,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 15 (session.consume iterator)
+
+- `session.consume({ handler, batchSize?, maxWaitMs?, stopAtHighWater?, signal? })` — one-shot fetch + commit loop on top of `ConsumerGroupSession`. Invokes the handler once per record, sequentially, across the current `session.assignments`; commits after each handler resolves successfully.
+- Records within one partition are strictly ordered; partitions interleave per round-robin pass. Rebalances are honoured between passes — the next pass reads `session.assignments` fresh.
+- Commit happens AFTER the handler resolves — a thrown handler rolls the record back (next `consume` call on the same group will retry it) and stops the loop.
+- `stopAtHighWater: true` exits when every partition reports an empty fetch in the same pass (drain-and-exit workloads like ETL batch jobs and tests). Default `false` long-polls indefinitely.
+- `AbortSignal` support — checked at pre-fetch and pre-handler points so a cooperative abort returns promptly without discarding an in-flight commit.
+- Starting offset per partition is `committedOffset + 1` from the current assignment, or 0 for partitions that have never been committed under this group.
+- `ConsumeContext`, `ConsumeHandler`, `ConsumeOptions` types exported from the package root.
+- Tests cover: happy-path per-partition round-robin with auto-commit; handler-throw stops the loop and skips the thrower's commit; `stopAtHighWater` exits cleanly on an empty pass; `AbortSignal` short-circuits between records; `committedOffset + 1` is used as the resume cursor.
+
 ### Added — slice 14 (ConsumerGroupSession facade)
 
 - `ConsumerGroupSession` class in `src/consumer-group.ts` — stateful wrapper over the three wire-level consumer-group opcodes. Owns the group identity (`memberID` + `generation`) and runs a background heartbeat loop so callers only think about assignments and offsets.
