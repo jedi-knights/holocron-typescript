@@ -43,6 +43,8 @@ import {
   decodeListGroupOffsetsResponse,
   decodeListGroupsRequest,
   decodeListGroupsResponse,
+  decodeListSegmentsRequest,
+  decodeListSegmentsResponse,
   decodeListTopicsRequest,
   decodeListTopicsResponse,
   decodeMetadataRequest,
@@ -78,6 +80,8 @@ import {
   encodeListGroupOffsetsResponse,
   encodeListGroupsRequest,
   encodeListGroupsResponse,
+  encodeListSegmentsRequest,
+  encodeListSegmentsResponse,
   encodeListTopicsRequest,
   encodeListTopicsResponse,
   encodeMetadataRequest,
@@ -511,6 +515,63 @@ describe("RemoveVoterRequest conformance", () => {
   it("round-trips through decode", () => {
     const decoded = decodeRemoveVoterRequest(wantBytes);
     expect(decoded.id).toBe(fixture.struct.ID);
+  });
+});
+
+interface FixtureSegmentInfo {
+  readonly Base: number;
+  readonly LogSize: number;
+  readonly IdxSize: number;
+}
+
+describe("ListSegmentsRequest conformance", () => {
+  const fixture = requireFixture("ListSegmentsRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeListSegmentsRequest({
+      topic: fixture.struct.Topic as string,
+      partition: fixture.struct.Partition as number,
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeListSegmentsRequest(wantBytes);
+    expect(decoded.topic).toBe(fixture.struct.Topic);
+    expect(decoded.partition).toBe(fixture.struct.Partition);
+  });
+});
+
+describe("ListSegmentsResponse conformance", () => {
+  const fixture = requireFixture("ListSegmentsResponse");
+  const wantBytes = fromHex(fixture.hex);
+  const segments = fixture.struct.Segments as readonly FixtureSegmentInfo[];
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeListSegmentsResponse({
+      segments: segments.map((s) => ({
+        base: BigInt(s.Base),
+        logSize: BigInt(s.LogSize),
+        idxSize: BigInt(s.IdxSize),
+      })),
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeListSegmentsResponse(wantBytes);
+    expect(decoded.segments).toHaveLength(segments.length);
+    for (let i = 0; i < segments.length; i++) {
+      const got = decoded.segments[i];
+      const want = segments[i];
+      if (got === undefined || want === undefined) {
+        throw new Error(`missing segment at index ${i}`);
+      }
+      expect(got.base).toBe(BigInt(want.Base));
+      expect(got.logSize).toBe(BigInt(want.LogSize));
+      expect(got.idxSize).toBe(BigInt(want.IdxSize));
+    }
   });
 });
 

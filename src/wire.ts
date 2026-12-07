@@ -1064,6 +1064,80 @@ export function decodeDeleteGroupRequest(body: Uint8Array): DeleteGroupRequest {
 }
 
 // ----------------------------------------------------------------------------
+// ListSegmentsRequest / ListSegmentsResponse
+// ----------------------------------------------------------------------------
+
+/**
+ * One segment's manifest entry: its base offset and the current
+ * sizes of the on-disk `.log` and `.idx` files. The broker captures
+ * these sizes under the partition mutex when assembling the response
+ * so a backup / mirror tool can read a self-consistent prefix of
+ * every segment — including the currently-active one — bounded by
+ * the listed sizes.
+ */
+export interface SegmentInfo {
+  readonly base: bigint;
+  readonly logSize: bigint;
+  readonly idxSize: bigint;
+}
+
+/** Enumerate the on-disk segment manifest for a `(topic, partition)`. */
+export interface ListSegmentsRequest {
+  readonly topic: string;
+  readonly partition: number;
+}
+
+export function encodeListSegmentsRequest(req: ListSegmentsRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.topic);
+  w.writeUint32(req.partition);
+  return w.toBytes();
+}
+
+export function decodeListSegmentsRequest(body: Uint8Array): ListSegmentsRequest {
+  const r = new Reader(body);
+  const topic = r.readLongString();
+  const partition = r.readUint32();
+  return { topic, partition };
+}
+
+/**
+ * Segment manifest. Segments appear in ascending base-offset order;
+ * the highest-base segment is the broker's currently active one.
+ *
+ * Body layout:
+ *   count(u32) | per segment:
+ *     base(i64) | logSize(i64) | idxSize(i64)
+ */
+export interface ListSegmentsResponse {
+  readonly segments: readonly SegmentInfo[];
+}
+
+export function encodeListSegmentsResponse(resp: ListSegmentsResponse): Uint8Array {
+  const w = new Writer();
+  w.writeUint32(resp.segments.length);
+  for (const s of resp.segments) {
+    w.writeInt64(s.base);
+    w.writeInt64(s.logSize);
+    w.writeInt64(s.idxSize);
+  }
+  return w.toBytes();
+}
+
+export function decodeListSegmentsResponse(body: Uint8Array): ListSegmentsResponse {
+  const r = new Reader(body);
+  const count = r.readUint32();
+  const segments: SegmentInfo[] = [];
+  for (let i = 0; i < count; i++) {
+    const base = r.readInt64();
+    const logSize = r.readInt64();
+    const idxSize = r.readInt64();
+    segments.push({ base, logSize, idxSize });
+  }
+  return { segments };
+}
+
+// ----------------------------------------------------------------------------
 // AddVoterRequest / RemoveVoterRequest
 // ----------------------------------------------------------------------------
 

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 28 (listSegments)
+
+- `client.listSegments(topic, partition): Promise<readonly SegmentInfo[]>` — enumerates the on-disk segment manifest for a `(topic, partition)`. Segments are returned in ascending base-offset order; the highest-base entry is the broker's currently active segment. Each entry carries the `.log` / `.idx` sizes captured under the partition mutex, so backup / mirror tools can read a self-consistent prefix bounded by those sizes.
+- `ListSegmentsRequest` / `ListSegmentsResponse` encode/decode. Request body is `topic (u32-string) | partition (u32)`; response is `[u32 count]` + per segment `[base (i64), logSize (i64), idxSize (i64)]`.
+- `SegmentInfo` / `ListSegmentsRequest` / `ListSegmentsResponse` types exported from the package root.
+- Fixtures refreshed from the main repo (adds `ListSegmentsRequest` and `ListSegmentsResponse`).
+- Fixture-pinned conformance tests plus Client-level mock-broker tests covering a three-segment manifest and an empty one.
+
 ### Added — slice 27 (addVoter + removeVoter)
 
 - `client.addVoter(id, addr)` — leader-only RPC to admit a new voter to the Raft config. Exposes OpCode 0x0E.

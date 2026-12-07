@@ -34,6 +34,7 @@ import {
   decodeJoinGroupRequest,
   decodeLeaveGroupRequest,
   decodeListGroupOffsetsRequest,
+  decodeListSegmentsRequest,
   decodeMetadataRequest,
   decodeProduceBatchRequest,
   decodeProduceRequest,
@@ -50,6 +51,7 @@ import {
   encodeJoinGroupResponse,
   encodeListGroupOffsetsResponse,
   encodeListGroupsResponse,
+  encodeListSegmentsResponse,
   encodeListTopicsResponse,
   encodeMetadataResponse,
   encodeProduceBatchResponse,
@@ -118,6 +120,11 @@ class MockBroker {
   readonly addVoterCalls: Array<{ id: string; addr: string }> = [];
   /** RemoveVoter observations — appended in call order. */
   readonly removeVoterCalls: string[] = [];
+  /** Test-only segment manifests. Keyed by `topic#partition`. */
+  private readonly segmentManifests = new Map<
+    string,
+    readonly { base: bigint; logSize: bigint; idxSize: bigint }[]
+  >();
   /**
    * Install a canned HeartbeatResponse — subsequent heartbeats
    * return this value (default: rebalanceNeeded=false).
@@ -162,6 +169,15 @@ class MockBroker {
   /** Test-only: seed a consumer group so `listGroups` surfaces it. */
   setGroup(name: string, generation: number, memberCount: number, topics: readonly string[]): void {
     this.groups.set(name, { generation, memberCount, topics });
+  }
+
+  /** Test-only: seed a segment manifest so `listSegments` can return it. */
+  setSegments(
+    topic: string,
+    partition: number,
+    segments: readonly { base: bigint; logSize: bigint; idxSize: bigint }[],
+  ): void {
+    this.segmentManifests.set(`${topic}#${partition}`, segments);
   }
 
   /** Test-only: seed committed-offset entries so `listGroupOffsets` can return them. */
@@ -398,6 +414,13 @@ class MockBroker {
     if (frame.op === OpCode.ClusterStatus) {
       const body = new Uint8Array([Status.OK, ...encodeClusterStatusResponse(this.clusterStatus)]);
       sock.write(encodeFrame({ op: OpCode.ClusterStatus, body }));
+      return;
+    }
+    if (frame.op === OpCode.ListSegments) {
+      const req = decodeListSegmentsRequest(frame.body);
+      const segments = this.segmentManifests.get(`${req.topic}#${req.partition}`) ?? [];
+      const body = new Uint8Array([Status.OK, ...encodeListSegmentsResponse({ segments })]);
+      sock.write(encodeFrame({ op: OpCode.ListSegments, body }));
       return;
     }
     if (frame.op === OpCode.ClusterMembers) {
@@ -642,6 +665,25 @@ describe("Client", () => {
     const members = await client.clusterMembers();
     expect(members.map((m) => m.id)).toEqual(["node-1", "node-2", "node-3"]);
     expect(members[1]?.addr).toBe("10.0.0.2:9094");
+  });
+
+  it("listSegments returns the manifest in ascending base-offset order", async () => {
+    broker.setSegments("events", 0, [
+      { base: 0n, logSize: 1024n * 1024n, idxSize: 4096n },
+      { base: 1000n, logSize: 1024n * 1024n, idxSize: 4096n },
+      { base: 2000n, logSize: 32n * 1024n, idxSize: 512n },
+    ]);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const segments = await client.listSegments("events", 0);
+    expect(segments.map((s) => s.base)).toEqual([0n, 1000n, 2000n]);
+    // The highest-base entry is the active segment — partial logSize.
+    expect(segments[2]?.logSize).toBe(32n * 1024n);
+  });
+
+  it("listSegments on an unknown (topic, partition) returns an empty manifest", async () => {
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const segments = await client.listSegments("ghost", 0);
+    expect(segments).toHaveLength(0);
   });
 
   it("addVoter records the (id, addr) on the leader", async () => {
