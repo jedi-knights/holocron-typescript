@@ -964,6 +964,38 @@ export function decodeLeaveGroupRequest(body: Uint8Array): LeaveGroupRequest {
 }
 
 // ----------------------------------------------------------------------------
+// DeleteTopicRequest
+// ----------------------------------------------------------------------------
+
+/**
+ * Remove a topic and every record on it. Irreversible.
+ *
+ * Body layout:
+ *   name(u32-string)
+ *
+ * The response is a bare Status byte via the frame layer, so no
+ * dedicated DeleteTopicResponse decoder is needed; use
+ * `readStatus` on the response body. The broker returns
+ * `UnknownTopic` when the topic doesn't exist and `Unauthorized`
+ * / `Forbidden` on principal-scoped failures.
+ */
+export interface DeleteTopicRequest {
+  readonly name: string;
+}
+
+export function encodeDeleteTopicRequest(req: DeleteTopicRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.name);
+  return w.toBytes();
+}
+
+export function decodeDeleteTopicRequest(body: Uint8Array): DeleteTopicRequest {
+  const r = new Reader(body);
+  const name = r.readLongString();
+  return { name };
+}
+
+// ----------------------------------------------------------------------------
 // ListTopicsRequest / ListTopicsResponse
 // ----------------------------------------------------------------------------
 

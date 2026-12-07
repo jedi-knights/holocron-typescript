@@ -20,6 +20,7 @@ import {
   WIRE_VERSION,
   decodeCommitRequest,
   decodeCreateTopicRequest,
+  decodeDeleteTopicRequest,
   decodeFetchRequest,
   decodeFetchResponse,
   decodeHandshakeRequest,
@@ -40,6 +41,7 @@ import {
   decodeProduceResponse,
   encodeCommitRequest,
   encodeCreateTopicRequest,
+  encodeDeleteTopicRequest,
   encodeFetchRequest,
   encodeFetchResponse,
   encodeHandshakeRequest,
@@ -311,6 +313,21 @@ describe("CreateTopicRequest conformance", () => {
     expect(decoded.retentionMs).toBe(BigInt(fixture.struct.RetentionMs as number));
     expect(decoded.segmentBytes).toBe(BigInt(fixture.struct.SegmentBytes as number));
     expect(decoded.compacted).toBe(fixture.struct.Compacted);
+  });
+});
+
+describe("DeleteTopicRequest conformance", () => {
+  const fixture = requireFixture("DeleteTopicRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeDeleteTopicRequest({ name: fixture.struct.Name as string });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeDeleteTopicRequest(wantBytes);
+    expect(decoded.name).toBe(fixture.struct.Name);
   });
 });
 

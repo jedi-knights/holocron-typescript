@@ -34,6 +34,7 @@ import {
   decodeProduceResponse,
   encodeCommitRequest,
   encodeCreateTopicRequest,
+  encodeDeleteTopicRequest,
   encodeFetchRequest,
   encodeHeartbeatRequest,
   encodeHighWaterRequest,
@@ -659,6 +660,18 @@ export class Client {
     const body = encodeCreateTopicRequest(req);
     const resp = await this.call({ op: OpCode.CreateTopic, body });
     // Response is just a status byte — readStatus throws on non-OK.
+    readStatus(resp.body);
+  }
+
+  /**
+   * Remove a topic and every record on it. Irreversible. Returns
+   * on success; throws a typed `UnknownTopicError` when the topic
+   * does not exist, `UnauthorizedError` / `ForbiddenError` on
+   * principal-scoped failures.
+   */
+  async deleteTopic(name: string): Promise<void> {
+    const body = encodeDeleteTopicRequest({ name });
+    const resp = await this.call({ op: OpCode.DeleteTopic, body });
     readStatus(resp.body);
   }
 
