@@ -1064,6 +1064,61 @@ export function decodeDeleteGroupRequest(body: Uint8Array): DeleteGroupRequest {
 }
 
 // ----------------------------------------------------------------------------
+// AddVoterRequest / RemoveVoterRequest
+// ----------------------------------------------------------------------------
+
+/**
+ * Leader-only RPC — ask the leader to admit `(id, addr)` as a
+ * Raft voter. Followers respond with `StatusNotLeader`, which the
+ * SDK maps to `NotLeaderError`; the caller can then redirect to
+ * the leader surfaced by `clusterStatus`. Response body is a bare
+ * Status byte via the frame layer.
+ *
+ * Body layout: `id(u32-string) | addr(u32-string)`
+ */
+export interface AddVoterRequest {
+  readonly id: string;
+  readonly addr: string;
+}
+
+export function encodeAddVoterRequest(req: AddVoterRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.id);
+  w.writeLongString(req.addr);
+  return w.toBytes();
+}
+
+export function decodeAddVoterRequest(body: Uint8Array): AddVoterRequest {
+  const r = new Reader(body);
+  const id = r.readLongString();
+  const addr = r.readLongString();
+  return { id, addr };
+}
+
+/**
+ * Leader-only RPC — ask the leader to evict the named voter from
+ * the Raft config. Followers respond `StatusNotLeader`. Response
+ * body is a bare Status byte via the frame layer.
+ *
+ * Body layout: `id(u32-string)`
+ */
+export interface RemoveVoterRequest {
+  readonly id: string;
+}
+
+export function encodeRemoveVoterRequest(req: RemoveVoterRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.id);
+  return w.toBytes();
+}
+
+export function decodeRemoveVoterRequest(body: Uint8Array): RemoveVoterRequest {
+  const r = new Reader(body);
+  const id = r.readLongString();
+  return { id };
+}
+
+// ----------------------------------------------------------------------------
 // ClusterMembersRequest / ClusterMembersResponse
 // ----------------------------------------------------------------------------
 

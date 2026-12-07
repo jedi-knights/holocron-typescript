@@ -59,6 +59,7 @@ export type {
 export { ConsumerGroupSession } from "./consumer-group.js";
 
 export type {
+  AddVoterRequest,
   AssignmentEntry,
   ClusterMember,
   ClusterMembersRequest,
@@ -98,6 +99,7 @@ export type {
   ProduceBatchResponse,
   ProduceRequest,
   ProduceResponse,
+  RemoveVoterRequest,
   TopicConfig,
   UpdateTopicConfigRequest,
   WireHeader,
@@ -106,6 +108,7 @@ export type {
 export {
   Codec,
   CredentialKind,
+  decodeAddVoterRequest,
   decodeClusterMembersRequest,
   decodeClusterMembersResponse,
   decodeClusterStatusRequest,
@@ -141,8 +144,10 @@ export {
   decodeProduceBatchResponse,
   decodeProduceRequest,
   decodeProduceResponse,
+  decodeRemoveVoterRequest,
   decodeUpdateTopicConfigRequest,
   decodeWireRecord,
+  encodeAddVoterRequest,
   encodeClusterMembersRequest,
   encodeClusterMembersResponse,
   encodeClusterStatusRequest,
@@ -178,6 +183,7 @@ export {
   encodeProduceBatchResponse,
   encodeProduceRequest,
   encodeProduceResponse,
+  encodeRemoveVoterRequest,
   encodeUpdateTopicConfigRequest,
   encodeWireRecord,
   MAX_FRAME_BYTES,
