@@ -19,6 +19,7 @@ import {
   Codec,
   type CreateTopicRequest,
   type Frame,
+  type GroupSummary,
   type HeartbeatResponse,
   type JoinGroupResponse,
   OpCode,
@@ -28,6 +29,7 @@ import {
   decodeHeartbeatResponse,
   decodeHighWaterResponse,
   decodeJoinGroupResponse,
+  decodeListGroupsResponse,
   decodeListTopicsResponse,
   decodeMetadataResponse,
   decodeProduceBatchResponse,
@@ -40,6 +42,7 @@ import {
   encodeHighWaterRequest,
   encodeJoinGroupRequest,
   encodeLeaveGroupRequest,
+  encodeListGroupsRequest,
   encodeListTopicsRequest,
   encodeMetadataRequest,
   encodeProduceBatchRequest,
@@ -688,6 +691,21 @@ export class Client {
     const resp = await this.call({ op: OpCode.ListTopics, body });
     const { rest } = readStatus(resp.body);
     return decodeListTopicsResponse(rest).topics;
+  }
+
+  /**
+   * List every consumer group the broker's group manager knows
+   * about. Each `GroupSummary` carries the current generation,
+   * live member count, and subscription list. Order is
+   * unspecified. Use for operator-style observability — the
+   * group-coordination flow itself goes through `joinGroup` /
+   * `heartbeat` / `leaveGroup`.
+   */
+  async listGroups(): Promise<readonly GroupSummary[]> {
+    const body = encodeListGroupsRequest();
+    const resp = await this.call({ op: OpCode.ListGroups, body });
+    const { rest } = readStatus(resp.body);
+    return decodeListGroupsResponse(rest).groups;
   }
 
   /**

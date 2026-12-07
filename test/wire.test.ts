@@ -31,6 +31,8 @@ import {
   decodeJoinGroupRequest,
   decodeJoinGroupResponse,
   decodeLeaveGroupRequest,
+  decodeListGroupsRequest,
+  decodeListGroupsResponse,
   decodeListTopicsRequest,
   decodeListTopicsResponse,
   decodeMetadataRequest,
@@ -52,6 +54,8 @@ import {
   encodeJoinGroupRequest,
   encodeJoinGroupResponse,
   encodeLeaveGroupRequest,
+  encodeListGroupsRequest,
+  encodeListGroupsResponse,
   encodeListTopicsRequest,
   encodeListTopicsResponse,
   encodeMetadataRequest,
@@ -641,6 +645,62 @@ describe("ListTopicsResponse conformance", () => {
       expect(got.retentionMs).toBe(BigInt(want.RetentionMs));
       expect(got.segmentBytes).toBe(BigInt(want.SegmentBytes));
       expect(got.account).toBe(want.Account);
+    }
+  });
+});
+
+interface FixtureGroupSummary {
+  readonly Name: string;
+  readonly Generation: number;
+  readonly MemberCount: number;
+  readonly Topics: readonly string[];
+}
+
+describe("ListGroupsRequest conformance", () => {
+  const fixture = requireFixture("ListGroupsRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence (empty body)", () => {
+    const got = encodeListGroupsRequest();
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeListGroupsRequest(wantBytes);
+    expect(decoded).toEqual({});
+  });
+});
+
+describe("ListGroupsResponse conformance", () => {
+  const fixture = requireFixture("ListGroupsResponse");
+  const wantBytes = fromHex(fixture.hex);
+  const groups = fixture.struct.Groups as readonly FixtureGroupSummary[];
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeListGroupsResponse({
+      groups: groups.map((g) => ({
+        name: g.Name,
+        generation: g.Generation,
+        memberCount: g.MemberCount,
+        topics: g.Topics,
+      })),
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeListGroupsResponse(wantBytes);
+    expect(decoded.groups).toHaveLength(groups.length);
+    for (let i = 0; i < groups.length; i++) {
+      const got = decoded.groups[i];
+      const want = groups[i];
+      if (got === undefined || want === undefined) {
+        throw new Error(`missing group at index ${i}`);
+      }
+      expect(got.name).toBe(want.Name);
+      expect(got.generation).toBe(want.Generation);
+      expect(got.memberCount).toBe(want.MemberCount);
+      expect([...got.topics]).toEqual([...want.Topics]);
     }
   });
 });

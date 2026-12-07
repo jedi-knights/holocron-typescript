@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 20 (listGroups)
+
+- `client.listGroups(): Promise<readonly GroupSummary[]>` — operator-style discovery over OpCode 0x14. Returns every consumer group the manager knows about with its current generation, live member count, and subscription list. Order is unspecified.
+- `ListGroupsRequest` / `ListGroupsResponse` encode/decode. Request body is empty; response is `[u32 count]` + per-group `[name (u32-string), generation (u32), memberCount (u32), topicCount (u32), topic (u32-string) * topicCount]`.
+- `GroupSummary` type exported from the package root.
+- Fixtures refreshed from the main repo (adds `ListGroupsRequest` and `ListGroupsResponse`).
+- Fixture-pinned conformance tests for both opcodes plus Client-level mock-broker tests covering a populated broker and an empty one.
+
 ### Added — slice 19 (deleteTopic)
 
 - `client.deleteTopic(name)` — irreversible removal of a topic and every record on it. Throws `UnknownTopicError` when the topic doesn't exist, `UnauthorizedError` / `ForbiddenError` on principal-scoped failures.
