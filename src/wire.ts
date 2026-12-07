@@ -736,6 +736,46 @@ export function decodeCreateTopicRequest(body: Uint8Array): CreateTopicRequest {
 }
 
 // ----------------------------------------------------------------------------
+// CommitRequest
+// ----------------------------------------------------------------------------
+
+/**
+ * Persist a consumer-group offset.
+ *
+ * Body layout:
+ *   group(u32-string) | topic(u32-string) | partition(u32) | offset(i64)
+ *
+ * The response is a bare Status byte via the frame layer; use
+ * `readStatus` on the response body. On OK, the broker has
+ * durably stored `(group, topic, partition) → offset` so a
+ * subsequent process restart can resume reading from that offset.
+ */
+export interface CommitRequest {
+  readonly group: string;
+  readonly topic: string;
+  readonly partition: number;
+  readonly offset: bigint;
+}
+
+export function encodeCommitRequest(req: CommitRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.group);
+  w.writeLongString(req.topic);
+  w.writeUint32(req.partition);
+  w.writeInt64(req.offset);
+  return w.toBytes();
+}
+
+export function decodeCommitRequest(body: Uint8Array): CommitRequest {
+  const r = new Reader(body);
+  const group = r.readLongString();
+  const topic = r.readLongString();
+  const partition = r.readUint32();
+  const offset = r.readInt64();
+  return { group, topic, partition, offset };
+}
+
+// ----------------------------------------------------------------------------
 // Framed records (used inside FetchResponse)
 // ----------------------------------------------------------------------------
 

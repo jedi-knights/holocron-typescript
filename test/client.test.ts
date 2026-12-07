@@ -20,6 +20,7 @@ import {
   Status,
   type WireRecord,
   Writer,
+  decodeCommitRequest,
   decodeCreateTopicRequest,
   decodeFetchRequest,
   decodeFrame,
@@ -46,6 +47,8 @@ class MockBroker {
   private readonly log = new Map<string, WireRecord[]>(); // key: "topic#partition"
   private nextOffset = new Map<string, bigint>();
   private existingTopics = new Set<string>();
+  /** Committed offsets, key: "group#topic#partition". */
+  private readonly commits = new Map<string, bigint>();
   /**
    * Set to a Status other than OK to force CreateTopic to fail
    * with that status (useful for testing the error-path mapping).
@@ -85,6 +88,11 @@ class MockBroker {
   /** Test-helper: snapshot of records the broker has recorded. */
   recordsFor(topic: string, partition: number): readonly WireRecord[] {
     return this.log.get(`${topic}#${partition}`) ?? [];
+  }
+
+  /** Test-helper: committed offset for a (group, topic, partition) triple. */
+  commitFor(group: string, topic: string, partition: number): bigint | undefined {
+    return this.commits.get(`${group}#${topic}#${partition}`);
   }
 
   async stop(): Promise<void> {
@@ -212,6 +220,12 @@ class MockBroker {
       sock.write(encodeFrame({ op: OpCode.HighWater, body }));
       return;
     }
+    if (frame.op === OpCode.Commit) {
+      const req = decodeCommitRequest(frame.body);
+      this.commits.set(`${req.group}#${req.topic}#${req.partition}`, req.offset);
+      sock.write(encodeFrame({ op: OpCode.Commit, body: new Uint8Array([Status.OK]) }));
+      return;
+    }
     if (frame.op === OpCode.CreateTopic) {
       const req = decodeCreateTopicRequest(frame.body);
       if (this.createTopicFailure !== null) {
@@ -320,6 +334,35 @@ describe("Client", () => {
     broker.setTopic("already", 1);
     client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
     await expect(client.createTopic({ name: "already" })).rejects.toBeInstanceOf(TopicExistsError);
+  });
+
+  it("commit persists an offset for the (group, topic, partition) triple", async () => {
+    broker.setTopic("events", 2);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await client.commit({
+      group: "analytics",
+      topic: "events",
+      partition: 1,
+      offset: 500n,
+    });
+    expect(broker.commitFor("analytics", "events", 1)).toBe(500n);
+    // A second commit on the same triple overwrites.
+    await client.commit({
+      group: "analytics",
+      topic: "events",
+      partition: 1,
+      offset: 501n,
+    });
+    expect(broker.commitFor("analytics", "events", 1)).toBe(501n);
+    // Different partition gets its own slot.
+    await client.commit({
+      group: "analytics",
+      topic: "events",
+      partition: 0,
+      offset: 42n,
+    });
+    expect(broker.commitFor("analytics", "events", 0)).toBe(42n);
+    expect(broker.commitFor("analytics", "events", 1)).toBe(501n);
   });
 
   it("uses a custom Partitioner when supplied", async () => {
