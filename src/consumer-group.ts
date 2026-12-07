@@ -24,7 +24,7 @@
  */
 
 import type { Client } from "./client.js";
-import type { AssignmentEntry, WireRecord } from "./wire.js";
+import type { AssignmentEntry, Codec, WireRecord } from "./wire.js";
 
 /** Options for `ConsumerGroupSession.start`. */
 export interface ConsumerGroupSessionOptions {
@@ -88,6 +88,13 @@ export interface ConsumeOptions {
    * is already aborted by then.
    */
   readonly signal?: AbortSignal;
+  /**
+   * Codec the client is willing to accept on each fetch. Default
+   * `Codec.None`. Pass `Codec.LZ4` to let the broker LZ4-compress
+   * the response body — the SDK transparently decompresses before
+   * invoking the handler.
+   */
+  readonly acceptCodec?: Codec;
 }
 
 /**
@@ -225,6 +232,7 @@ export class ConsumerGroupSession {
           fromOffset,
           maxRecords: batchSize,
           maxWaitMs,
+          ...(opts.acceptCodec !== undefined ? { acceptCodec: opts.acceptCodec } : {}),
         });
         if (result.records.length === 0) {
           continue;

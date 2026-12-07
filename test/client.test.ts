@@ -62,6 +62,8 @@ class MockBroker {
   private readonly groupGeneration = new Map<string, number>();
   /** Set of leave-group calls, keyed by "group#memberID". */
   private readonly leaveCalls = new Set<string>();
+  /** Fetch observations — last-wins per (topic, partition). */
+  readonly fetches: Array<{ topic: string; partition: number; acceptCodec: Codec }> = [];
   /**
    * Install a canned HeartbeatResponse — subsequent heartbeats
    * return this value (default: rebalanceNeeded=false).
@@ -202,6 +204,11 @@ class MockBroker {
     }
     if (frame.op === OpCode.Fetch) {
       const req = decodeFetchRequest(frame.body);
+      this.fetches.push({
+        topic: req.topic,
+        partition: req.partition,
+        acceptCodec: req.acceptCodec,
+      });
       const key = `${req.topic}#${req.partition}`;
       const partitionLog = this.log.get(key) ?? [];
       const start = Number(req.fromOffset);
@@ -556,6 +563,33 @@ describe("Client", () => {
     client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
     const result = await client.fetch("events", 0, { fromOffset: 100n });
     expect(result.records).toHaveLength(0);
+  });
+
+  it("fetch forwards acceptCodec to the broker (default None, opt-in LZ4)", async () => {
+    broker.setTopic("events", 1);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await client.fetch("events", 0, { fromOffset: 0n });
+    await client.fetch("events", 0, { fromOffset: 0n, acceptCodec: Codec.LZ4 });
+    expect(broker.fetches.map((f) => f.acceptCodec)).toEqual([Codec.None, Codec.LZ4]);
+  });
+
+  it("subscribe forwards acceptCodec on every inner fetch", async () => {
+    broker.setTopic("events", 1);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await client.publish("events", { partition: 0, value: "a" });
+
+    for await (const _rec of client.subscribe("events", 0, {
+      fromOffset: 0n,
+      stopAtHighWater: true,
+      acceptCodec: Codec.LZ4,
+    })) {
+      // drain
+    }
+    // At least one inner fetch happened, and every observed one asked for LZ4.
+    expect(broker.fetches.length).toBeGreaterThan(0);
+    for (const f of broker.fetches) {
+      expect(f.acceptCodec).toBe(Codec.LZ4);
+    }
   });
 
   it("subscribe yields records then stops at the high-water mark", async () => {

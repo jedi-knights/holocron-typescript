@@ -6,6 +6,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 17 (acceptCodec plumbing)
+
+- `SubscribeOptions.acceptCodec` — `client.subscribe` now forwards the caller's accept codec on every inner fetch. Previously LZ4 was only reachable via raw `client.fetch`.
+- `ConsumeOptions.acceptCodec` — same for `session.consume`. Callers that want LZ4-compressed response bodies on a group-consume loop opt in once; the SDK decompresses transparently.
+- Default behavior is unchanged (`Codec.None`) — the broker returns uncompressed bodies unless the caller explicitly asks for LZ4.
+- Tests cover: `client.fetch` forwards the default and the LZ4 opt-in; `client.subscribe` forwards LZ4 on every inner fetch; `session.consume` forwards LZ4 on every inner fetch.
+
 ### Added — slice 16 (LZ4 FetchResponse decode)
 
 - `decodeFetchResponse` now accepts `codec=LZ4`. The wire layout the broker emits is `[codec=1][uncompressedLen u32][compressed bytes]`; the compressed body inflates to the same `count(u32) + framed records` payload as `codec=None` and the rest of the pipeline is unchanged.

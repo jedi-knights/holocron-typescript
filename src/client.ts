@@ -195,6 +195,13 @@ export interface SubscribeOptions {
    * returns an error or the caller `break`s / `return`s.
    */
   readonly signal?: AbortSignal;
+  /**
+   * Codec the client is willing to accept on each fetch. Default
+   * `Codec.None`. Pass `Codec.LZ4` to let the broker LZ4-compress
+   * the response body — the SDK transparently decompresses before
+   * yielding records.
+   */
+  readonly acceptCodec?: Codec;
 }
 
 /**
@@ -475,6 +482,7 @@ export class Client {
         fromOffset: position,
         maxRecords: batchSize,
         maxWaitMs,
+        ...(opts.acceptCodec !== undefined ? { acceptCodec: opts.acceptCodec } : {}),
       });
       if (result.records.length === 0) {
         if (opts.stopAtHighWater === true) {
