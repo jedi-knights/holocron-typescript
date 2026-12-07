@@ -11,7 +11,7 @@
 import * as net from "node:net";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { Client } from "../src/client.js";
-import { TopicExistsError, UnknownTopicError } from "../src/errors.js";
+import { NotLeaderError, TopicExistsError, UnknownTopicError } from "../src/errors.js";
 import { HeaderProducerID, HeaderProducerSeq } from "../src/idempotency.js";
 import { DefaultPartitioner } from "../src/partitioner.js";
 import {
@@ -20,6 +20,7 @@ import {
   Status,
   type WireRecord,
   Writer,
+  decodeAddVoterRequest,
   decodeCommitRequest,
   decodeCreateTopicRequest,
   decodeDeleteGroupRequest,
@@ -36,6 +37,7 @@ import {
   decodeMetadataRequest,
   decodeProduceBatchRequest,
   decodeProduceRequest,
+  decodeRemoveVoterRequest,
   decodeUpdateTopicConfigRequest,
   encodeClusterMembersResponse,
   encodeClusterStatusResponse,
@@ -110,6 +112,12 @@ class MockBroker {
   clusterMembers: readonly { id: string; addr: string }[] = [
     { id: "node-mock", addr: "127.0.0.1:9094" },
   ];
+  /** Set to force AddVoter / RemoveVoter to respond NotLeader. */
+  voterRpcNotLeader = false;
+  /** AddVoter observations — appended in call order. */
+  readonly addVoterCalls: Array<{ id: string; addr: string }> = [];
+  /** RemoveVoter observations — appended in call order. */
+  readonly removeVoterCalls: string[] = [];
   /**
    * Install a canned HeartbeatResponse — subsequent heartbeats
    * return this value (default: rebalanceNeeded=false).
@@ -400,6 +408,28 @@ class MockBroker {
       sock.write(encodeFrame({ op: OpCode.ClusterMembers, body }));
       return;
     }
+    if (frame.op === OpCode.AddVoter) {
+      const req = decodeAddVoterRequest(frame.body);
+      if (this.voterRpcNotLeader) {
+        sock.write(encodeFrame({ op: OpCode.AddVoter, body: errBody(Status.NotLeader, req.id) }));
+        return;
+      }
+      this.addVoterCalls.push({ id: req.id, addr: req.addr });
+      sock.write(encodeFrame({ op: OpCode.AddVoter, body: new Uint8Array([Status.OK]) }));
+      return;
+    }
+    if (frame.op === OpCode.RemoveVoter) {
+      const req = decodeRemoveVoterRequest(frame.body);
+      if (this.voterRpcNotLeader) {
+        sock.write(
+          encodeFrame({ op: OpCode.RemoveVoter, body: errBody(Status.NotLeader, req.id) }),
+        );
+        return;
+      }
+      this.removeVoterCalls.push(req.id);
+      sock.write(encodeFrame({ op: OpCode.RemoveVoter, body: new Uint8Array([Status.OK]) }));
+      return;
+    }
     if (frame.op === OpCode.UpdateTopicConfig) {
       const req = decodeUpdateTopicConfigRequest(frame.body);
       if (!this.existingTopics.has(req.name)) {
@@ -612,6 +642,32 @@ describe("Client", () => {
     const members = await client.clusterMembers();
     expect(members.map((m) => m.id)).toEqual(["node-1", "node-2", "node-3"]);
     expect(members[1]?.addr).toBe("10.0.0.2:9094");
+  });
+
+  it("addVoter records the (id, addr) on the leader", async () => {
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await client.addVoter("node-4", "10.0.0.4:9094");
+    expect(broker.addVoterCalls).toEqual([{ id: "node-4", addr: "10.0.0.4:9094" }]);
+  });
+
+  it("addVoter against a follower throws NotLeaderError", async () => {
+    broker.voterRpcNotLeader = true;
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await expect(client.addVoter("node-4", "10.0.0.4:9094")).rejects.toBeInstanceOf(NotLeaderError);
+    expect(broker.addVoterCalls).toEqual([]);
+  });
+
+  it("removeVoter records the id on the leader", async () => {
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await client.removeVoter("node-3");
+    expect(broker.removeVoterCalls).toEqual(["node-3"]);
+  });
+
+  it("removeVoter against a follower throws NotLeaderError", async () => {
+    broker.voterRpcNotLeader = true;
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    await expect(client.removeVoter("node-3")).rejects.toBeInstanceOf(NotLeaderError);
+    expect(broker.removeVoterCalls).toEqual([]);
   });
 
   it("clusterMembers on a single-node cluster returns one voter", async () => {

@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 27 (addVoter + removeVoter)
+
+- `client.addVoter(id, addr)` — leader-only RPC to admit a new voter to the Raft config. Exposes OpCode 0x0E.
+- `client.removeVoter(id)` — leader-only RPC to evict a voter. Exposes OpCode 0x0F.
+- Both throw `NotLeaderError` when dialled against a follower — callers can redirect via `clusterStatus`'s `leaderAddr`.
+- `AddVoterRequest` / `RemoveVoterRequest` encode/decode. Request bodies: `AddVoter` = `id (u32-string) | addr (u32-string)`; `RemoveVoter` = `id (u32-string)`. Both responses are a bare Status byte via the frame layer.
+- Fixtures refreshed from the main repo (adds `AddVoterRequest` and `RemoveVoterRequest`).
+- Fixture-pinned conformance tests plus Client-level mock-broker tests covering the happy path and the `NotLeader` redirect for each RPC.
+- Completes wire v1 Raft-admin coverage — `clusterStatus` / `clusterMembers` for observation, `addVoter` / `removeVoter` for membership change.
+
 ### Added — slice 26 (clusterMembers)
 
 - `client.clusterMembers(): Promise<readonly ClusterMember[]>` — returns the current Raft voter roster as `(id, addr)` tuples. Any broker can serve this — the call is routed locally. Pair with `clusterStatus` to see both the roster and who the respondent thinks the leader is.

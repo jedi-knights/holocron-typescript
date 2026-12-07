@@ -51,14 +51,14 @@ What's shipped today:
 - `ProduceBatchRequest` / `ProduceBatchResponse` encode/decode
 - `crc32c` (Castagnoli, Go-compatible)
 - `connectTcp` / `connectTls` / `TcpTransport` — Node TCP + TLS transports with handshake, frame reassembly, and per-connection request serialisation
-- `Client` — user-facing SDK: `connect` / `publish` / `publishBatch` / `fetch` / `subscribe` / `commit` / `joinGroup` / `heartbeat` / `leaveGroup` / `metadata` / `highWater` / `createTopic` / `updateTopicConfig` / `deleteTopic` / `listTopics` / `listGroups` / `describeGroup` / `deleteGroup` / `listGroupOffsets` / `clusterStatus` / `clusterMembers` / `close` with sensible defaults
+- `Client` — user-facing SDK: `connect` / `publish` / `publishBatch` / `fetch` / `subscribe` / `commit` / `joinGroup` / `heartbeat` / `leaveGroup` / `metadata` / `highWater` / `createTopic` / `updateTopicConfig` / `deleteTopic` / `listTopics` / `listGroups` / `describeGroup` / `deleteGroup` / `listGroupOffsets` / `clusterStatus` / `clusterMembers` / `addVoter` / `removeVoter` / `close` with sensible defaults
 - `client.subscribe` — async-iterator consumer loop with AbortSignal support and optional stop-at-high-water replay mode
 - `Writer` / `Reader` primitives: u8/u16/u32/i64, short/long strings, long opaque bytes
 - Idempotent producer (`idempotent: true` on `Client.connect` — broker-side dedup via per-partition sequence headers)
 - Producer linger (`lingerMs` on `Client.connect` — individual `publish` calls coalesce into a single `publishBatch` within the window)
 - Typed error hierarchy mapped from broker `Status` codes
 - `ConsumerGroupSession` — tracks `(memberID, generation, assignments)` with a background heartbeat loop and auto-rejoin on rebalance; exposes `onRebalance`, group-prefilled `commit`, a `consume({ handler })` one-shot fetch + commit iterator, and `close` that leaves cleanly
-- Fixture-driven conformance test suite (158 passing tests)
+- Fixture-driven conformance test suite (166 passing tests)
 
 What's planned (tracking the [multi-model roadmap](https://github.com/jedi-knights/holocron/blob/main/docs/multimodel/roadmap.md)):
 

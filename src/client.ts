@@ -42,6 +42,7 @@ import {
   decodeMetadataResponse,
   decodeProduceBatchResponse,
   decodeProduceResponse,
+  encodeAddVoterRequest,
   encodeClusterMembersRequest,
   encodeClusterStatusRequest,
   encodeCommitRequest,
@@ -60,6 +61,7 @@ import {
   encodeMetadataRequest,
   encodeProduceBatchRequest,
   encodeProduceRequest,
+  encodeRemoveVoterRequest,
   encodeUpdateTopicConfigRequest,
   readStatus,
 } from "./wire.js";
@@ -738,6 +740,29 @@ export class Client {
     const resp = await this.call({ op: OpCode.ClusterMembers, body });
     const { rest } = readStatus(resp.body);
     return decodeClusterMembersResponse(rest).members;
+  }
+
+  /**
+   * Leader-only — ask the leader to admit `(id, addr)` as a Raft
+   * voter. Throws `NotLeaderError` if dialled against a follower
+   * (the caller can then redirect via `clusterStatus`'s
+   * `leaderAddr`).
+   */
+  async addVoter(id: string, addr: string): Promise<void> {
+    const body = encodeAddVoterRequest({ id, addr });
+    const resp = await this.call({ op: OpCode.AddVoter, body });
+    readStatus(resp.body);
+  }
+
+  /**
+   * Leader-only — ask the leader to evict the named voter from
+   * the Raft config. Throws `NotLeaderError` if dialled against a
+   * follower.
+   */
+  async removeVoter(id: string): Promise<void> {
+    const body = encodeRemoveVoterRequest({ id });
+    const resp = await this.call({ op: OpCode.RemoveVoter, body });
+    readStatus(resp.body);
   }
 
   /**

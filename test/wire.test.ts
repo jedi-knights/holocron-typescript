@@ -18,6 +18,7 @@ import {
   type Codec,
   type CredentialKind,
   WIRE_VERSION,
+  decodeAddVoterRequest,
   decodeClusterMembersRequest,
   decodeClusterMembersResponse,
   decodeClusterStatusRequest,
@@ -50,7 +51,9 @@ import {
   decodeProduceBatchResponse,
   decodeProduceRequest,
   decodeProduceResponse,
+  decodeRemoveVoterRequest,
   decodeUpdateTopicConfigRequest,
+  encodeAddVoterRequest,
   encodeClusterMembersRequest,
   encodeClusterMembersResponse,
   encodeClusterStatusRequest,
@@ -83,6 +86,7 @@ import {
   encodeProduceBatchResponse,
   encodeProduceRequest,
   encodeProduceResponse,
+  encodeRemoveVoterRequest,
   encodeUpdateTopicConfigRequest,
 } from "../src/wire.js";
 import fixtures from "./fixtures/wire-v1-fixtures.json" with { type: "json" };
@@ -473,6 +477,40 @@ describe("ClusterMembersResponse conformance", () => {
       expect(got.id).toBe(want.ID);
       expect(got.addr).toBe(want.Addr);
     }
+  });
+});
+
+describe("AddVoterRequest conformance", () => {
+  const fixture = requireFixture("AddVoterRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeAddVoterRequest({
+      id: fixture.struct.ID as string,
+      addr: fixture.struct.Addr as string,
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeAddVoterRequest(wantBytes);
+    expect(decoded.id).toBe(fixture.struct.ID);
+    expect(decoded.addr).toBe(fixture.struct.Addr);
+  });
+});
+
+describe("RemoveVoterRequest conformance", () => {
+  const fixture = requireFixture("RemoveVoterRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeRemoveVoterRequest({ id: fixture.struct.ID as string });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeRemoveVoterRequest(wantBytes);
+    expect(decoded.id).toBe(fixture.struct.ID);
   });
 });
 
