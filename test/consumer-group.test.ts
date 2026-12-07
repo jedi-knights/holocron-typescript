@@ -60,7 +60,12 @@ class MockGroupBroker {
   /** Per-partition record store. Key `topic#partition` → records. */
   private readonly records = new Map<string, WireRecord[]>();
   /** Fetch observations. */
-  readonly fetches: Array<{ topic: string; partition: number; fromOffset: bigint }> = [];
+  readonly fetches: Array<{
+    topic: string;
+    partition: number;
+    fromOffset: bigint;
+    acceptCodec: Codec;
+  }> = [];
 
   constructor() {
     this.server = net.createServer((sock) => this.onConnection(sock));
@@ -204,6 +209,7 @@ class MockGroupBroker {
         topic: req.topic,
         partition: req.partition,
         fromOffset: req.fromOffset,
+        acceptCodec: req.acceptCodec,
       });
       const key = `${req.topic}#${req.partition}`;
       const all = this.records.get(key) ?? [];
@@ -447,6 +453,29 @@ describe("ConsumerGroupSession", () => {
     });
     // Handler fired once, abort kicked in before the second record.
     expect(seen).toEqual(["a"]);
+  });
+
+  it("consume() forwards acceptCodec on every inner fetch", async () => {
+    broker.setTopic("events", 1);
+    broker.setRecords("events", 0, ["a"]);
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    session = await ConsumerGroupSession.start(client, {
+      group: "analytics",
+      topics: ["events"],
+      heartbeatMaxWaitMs: 50,
+    });
+    await session.consume({
+      handler: () => {
+        // no-op, we only care about fetch observations
+      },
+      stopAtHighWater: true,
+      maxWaitMs: 10,
+      acceptCodec: Codec.LZ4,
+    });
+    expect(broker.fetches.length).toBeGreaterThan(0);
+    for (const f of broker.fetches) {
+      expect(f.acceptCodec).toBe(Codec.LZ4);
+    }
   });
 
   it("consume() uses committedOffset + 1 as the starting offset", async () => {

@@ -58,7 +58,7 @@ What's shipped today:
 - Producer linger (`lingerMs` on `Client.connect` — individual `publish` calls coalesce into a single `publishBatch` within the window)
 - Typed error hierarchy mapped from broker `Status` codes
 - `ConsumerGroupSession` — tracks `(memberID, generation, assignments)` with a background heartbeat loop and auto-rejoin on rebalance; exposes `onRebalance`, group-prefilled `commit`, a `consume({ handler })` one-shot fetch + commit iterator, and `close` that leaves cleanly
-- Fixture-driven conformance test suite (109 passing tests)
+- Fixture-driven conformance test suite (112 passing tests)
 
 What's planned (tracking the [multi-model roadmap](https://github.com/jedi-knights/holocron/blob/main/docs/multimodel/roadmap.md)):
 
