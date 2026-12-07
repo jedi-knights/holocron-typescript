@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 26 (clusterMembers)
+
+- `client.clusterMembers(): Promise<readonly ClusterMember[]>` — returns the current Raft voter roster as `(id, addr)` tuples. Any broker can serve this — the call is routed locally. Pair with `clusterStatus` to see both the roster and who the respondent thinks the leader is.
+- `ClusterMembersRequest` / `ClusterMembersResponse` encode/decode. Request body is empty; response is `[u32 count]` + per voter `[id (u32-string), addr (u32-string)]`.
+- `ClusterMember` / `ClusterMembersRequest` / `ClusterMembersResponse` types exported from the package root.
+- Fixtures refreshed from the main repo (adds `ClusterMembersRequest` and `ClusterMembersResponse`).
+- Fixture-pinned conformance tests plus Client-level mock-broker tests covering a three-voter cluster and a single-node cluster.
+
 ### Added — slice 25 (clusterStatus)
 
 - `client.clusterStatus(): Promise<ClusterStatusResponse>` — asks the responding broker for its Raft leader view. Returns the broker's `nodeID`, whether it currently holds leadership, and the `leaderID` + `leaderAddr` it last observed (both may be empty during an election). Each broker answers from its own perspective — hitting different brokers can produce different views mid-election.

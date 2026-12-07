@@ -18,6 +18,8 @@ import {
   type Codec,
   type CredentialKind,
   WIRE_VERSION,
+  decodeClusterMembersRequest,
+  decodeClusterMembersResponse,
   decodeClusterStatusRequest,
   decodeClusterStatusResponse,
   decodeCommitRequest,
@@ -49,6 +51,8 @@ import {
   decodeProduceRequest,
   decodeProduceResponse,
   decodeUpdateTopicConfigRequest,
+  encodeClusterMembersRequest,
+  encodeClusterMembersResponse,
   encodeClusterStatusRequest,
   encodeClusterStatusResponse,
   encodeCommitRequest,
@@ -422,6 +426,53 @@ describe("ClusterStatusResponse conformance", () => {
     expect(decoded.isLeader).toBe(fixture.struct.IsLeader);
     expect(decoded.leaderID).toBe(fixture.struct.LeaderID);
     expect(decoded.leaderAddr).toBe(fixture.struct.LeaderAddr);
+  });
+});
+
+interface FixtureClusterMember {
+  readonly ID: string;
+  readonly Addr: string;
+}
+
+describe("ClusterMembersRequest conformance", () => {
+  const fixture = requireFixture("ClusterMembersRequest");
+  const wantBytes = fromHex(fixture.hex);
+
+  it("encodes to the reference byte sequence (empty body)", () => {
+    const got = encodeClusterMembersRequest();
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeClusterMembersRequest(wantBytes);
+    expect(decoded).toEqual({});
+  });
+});
+
+describe("ClusterMembersResponse conformance", () => {
+  const fixture = requireFixture("ClusterMembersResponse");
+  const wantBytes = fromHex(fixture.hex);
+  const members = fixture.struct.Members as readonly FixtureClusterMember[];
+
+  it("encodes to the reference byte sequence", () => {
+    const got = encodeClusterMembersResponse({
+      members: members.map((m) => ({ id: m.ID, addr: m.Addr })),
+    });
+    expect(toHex(got)).toBe(toHex(wantBytes));
+  });
+
+  it("round-trips through decode", () => {
+    const decoded = decodeClusterMembersResponse(wantBytes);
+    expect(decoded.members).toHaveLength(members.length);
+    for (let i = 0; i < members.length; i++) {
+      const got = decoded.members[i];
+      const want = members[i];
+      if (got === undefined || want === undefined) {
+        throw new Error(`missing member at index ${i}`);
+      }
+      expect(got.id).toBe(want.ID);
+      expect(got.addr).toBe(want.Addr);
+    }
   });
 });
 
