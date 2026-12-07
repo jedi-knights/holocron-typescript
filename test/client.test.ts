@@ -23,6 +23,7 @@ import {
   decodeCommitRequest,
   decodeCreateTopicRequest,
   decodeDeleteTopicRequest,
+  decodeDescribeGroupRequest,
   decodeFetchRequest,
   decodeFrame,
   decodeHandshakeRequest,
@@ -33,6 +34,7 @@ import {
   decodeMetadataRequest,
   decodeProduceBatchRequest,
   decodeProduceRequest,
+  encodeDescribeGroupResponse,
   encodeFetchResponse,
   encodeFrame,
   encodeHandshakeResponse,
@@ -71,6 +73,18 @@ class MockBroker {
   private readonly groups = new Map<
     string,
     { generation: number; memberCount: number; topics: readonly string[] }
+  >();
+  /** Test-only full detail for DescribeGroup. Keyed by group name. */
+  private readonly groupDetail = new Map<
+    string,
+    {
+      generation: number;
+      topics: readonly string[];
+      members: readonly {
+        memberID: string;
+        partitions: readonly { topic: string; partition: number }[];
+      }[];
+    }
   >();
   /**
    * Install a canned HeartbeatResponse — subsequent heartbeats
@@ -116,6 +130,21 @@ class MockBroker {
   /** Test-only: seed a consumer group so `listGroups` surfaces it. */
   setGroup(name: string, generation: number, memberCount: number, topics: readonly string[]): void {
     this.groups.set(name, { generation, memberCount, topics });
+  }
+
+  /** Test-only: seed full detail for one group so `describeGroup` can return it. */
+  setGroupDetail(
+    name: string,
+    detail: {
+      generation: number;
+      topics: readonly string[];
+      members: readonly {
+        memberID: string;
+        partitions: readonly { topic: string; partition: number }[];
+      }[];
+    },
+  ): void {
+    this.groupDetail.set(name, detail);
   }
 
   /** Test-helper: snapshot of records the broker has recorded. */
@@ -339,6 +368,25 @@ class MockBroker {
       sock.write(encodeFrame({ op: OpCode.DeleteTopic, body: new Uint8Array([Status.OK]) }));
       return;
     }
+    if (frame.op === OpCode.DescribeGroup) {
+      const req = decodeDescribeGroupRequest(frame.body);
+      const detail = this.groupDetail.get(req.group);
+      if (detail === undefined) {
+        sock.write(
+          encodeFrame({
+            op: OpCode.DescribeGroup,
+            body: errBody(Status.UnknownMember, req.group),
+          }),
+        );
+        return;
+      }
+      const body = new Uint8Array([
+        Status.OK,
+        ...encodeDescribeGroupResponse({ name: req.group, ...detail }),
+      ]);
+      sock.write(encodeFrame({ op: OpCode.DescribeGroup, body }));
+      return;
+    }
     if (frame.op === OpCode.ListGroups) {
       const groups = [...this.groups.entries()].map(([name, g]) => ({
         name,
@@ -501,6 +549,33 @@ describe("Client", () => {
     client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
     const groups = await client.listGroups();
     expect(groups).toHaveLength(0);
+  });
+
+  it("describeGroup returns full per-member detail for the named group", async () => {
+    broker.setGroupDetail("analytics", {
+      generation: 7,
+      topics: ["events", "audit"],
+      members: [
+        {
+          memberID: "m-1",
+          partitions: [
+            { topic: "events", partition: 0 },
+            { topic: "events", partition: 1 },
+          ],
+        },
+        { memberID: "m-2", partitions: [{ topic: "audit", partition: 0 }] },
+      ],
+    });
+    client = await Client.connect({ host: "127.0.0.1", port: broker.boundPort });
+    const got = await client.describeGroup("analytics");
+    expect(got.name).toBe("analytics");
+    expect(got.generation).toBe(7);
+    expect([...got.topics]).toEqual(["events", "audit"]);
+    expect(got.members).toHaveLength(2);
+    expect(got.members[0]?.memberID).toBe("m-1");
+    expect(got.members[0]?.partitions.map((p) => p.partition)).toEqual([0, 1]);
+    expect(got.members[1]?.memberID).toBe("m-2");
+    expect(got.members[1]?.partitions[0]?.topic).toBe("audit");
   });
 
   it("joinGroup receives assigned member-id, generation, and assignments", async () => {

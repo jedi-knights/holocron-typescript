@@ -964,6 +964,102 @@ export function decodeLeaveGroupRequest(body: Uint8Array): LeaveGroupRequest {
 }
 
 // ----------------------------------------------------------------------------
+// DescribeGroupRequest / DescribeGroupResponse
+// ----------------------------------------------------------------------------
+
+/**
+ * One member's partition list in a `DescribeGroupResponse`. The
+ * partition tuple reuses the public `PartitionRef { topic,
+ * partition }` shape so the field names stay consistent across the
+ * SDK (the Go reference calls the int `Index`; TS normalises to
+ * `partition`).
+ */
+export interface MemberAssignment {
+  readonly memberID: string;
+  readonly partitions: readonly { readonly topic: string; readonly partition: number }[];
+}
+
+/** Ask the manager for the full detail of one consumer group. */
+export interface DescribeGroupRequest {
+  readonly group: string;
+}
+
+export function encodeDescribeGroupRequest(req: DescribeGroupRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.group);
+  return w.toBytes();
+}
+
+export function decodeDescribeGroupRequest(body: Uint8Array): DescribeGroupRequest {
+  const r = new Reader(body);
+  const group = r.readLongString();
+  return { group };
+}
+
+/**
+ * Per-member detail for one consumer group, including the group's
+ * current generation and its subscription.
+ *
+ * Body layout:
+ *   name(u32-string) | generation(u32)
+ *   | topicCount(u32) | topic(u32-string) * topicCount
+ *   | memberCount(u32) | per member:
+ *       memberID(u32-string) | partitionCount(u32)
+ *       | per partition: topic(u32-string) | partition(u32)
+ */
+export interface DescribeGroupResponse {
+  readonly name: string;
+  readonly generation: number;
+  readonly topics: readonly string[];
+  readonly members: readonly MemberAssignment[];
+}
+
+export function encodeDescribeGroupResponse(resp: DescribeGroupResponse): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(resp.name);
+  w.writeUint32(resp.generation);
+  w.writeUint32(resp.topics.length);
+  for (const t of resp.topics) {
+    w.writeLongString(t);
+  }
+  w.writeUint32(resp.members.length);
+  for (const m of resp.members) {
+    w.writeLongString(m.memberID);
+    w.writeUint32(m.partitions.length);
+    for (const p of m.partitions) {
+      w.writeLongString(p.topic);
+      w.writeUint32(p.partition);
+    }
+  }
+  return w.toBytes();
+}
+
+export function decodeDescribeGroupResponse(body: Uint8Array): DescribeGroupResponse {
+  const r = new Reader(body);
+  const name = r.readLongString();
+  const generation = r.readUint32();
+  const topicCount = r.readUint32();
+  const topics: string[] = [];
+  for (let i = 0; i < topicCount; i++) {
+    topics.push(r.readLongString());
+  }
+  const memberCount = r.readUint32();
+  const members: MemberAssignment[] = [];
+  for (let i = 0; i < memberCount; i++) {
+    const memberID = r.readLongString();
+    const partitionCount = r.readUint32();
+    const partitions: { topic: string; partition: number }[] = [];
+    for (let j = 0; j < partitionCount; j++) {
+      const topic = r.readLongString();
+      const partition = r.readUint32();
+      partitions.push({ topic, partition });
+    }
+    members.push({ memberID, partitions });
+  }
+  return { name, generation, topics, members };
+}
+
+// ----------------------------------------------------------------------------
 // ListGroupsRequest / ListGroupsResponse
 // ----------------------------------------------------------------------------
 

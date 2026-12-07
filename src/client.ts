@@ -18,6 +18,7 @@ import { type TlsTransportOptions, type Transport, connectTcp, connectTls } from
 import {
   Codec,
   type CreateTopicRequest,
+  type DescribeGroupResponse,
   type Frame,
   type GroupSummary,
   type HeartbeatResponse,
@@ -25,6 +26,7 @@ import {
   OpCode,
   type TopicConfig,
   type WireRecord,
+  decodeDescribeGroupResponse,
   decodeFetchResponse,
   decodeHeartbeatResponse,
   decodeHighWaterResponse,
@@ -37,6 +39,7 @@ import {
   encodeCommitRequest,
   encodeCreateTopicRequest,
   encodeDeleteTopicRequest,
+  encodeDescribeGroupRequest,
   encodeFetchRequest,
   encodeHeartbeatRequest,
   encodeHighWaterRequest,
@@ -706,6 +709,18 @@ export class Client {
     const resp = await this.call({ op: OpCode.ListGroups, body });
     const { rest } = readStatus(resp.body);
     return decodeListGroupsResponse(rest).groups;
+  }
+
+  /**
+   * Full detail for one consumer group — name, current generation,
+   * subscription, and each member's assigned partitions. Throws
+   * the mapped typed exception when the group does not exist.
+   */
+  async describeGroup(group: string): Promise<DescribeGroupResponse> {
+    const body = encodeDescribeGroupRequest({ group });
+    const resp = await this.call({ op: OpCode.DescribeGroup, body });
+    const { rest } = readStatus(resp.body);
+    return decodeDescribeGroupResponse(rest);
   }
 
   /**

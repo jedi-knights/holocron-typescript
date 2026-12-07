@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Added — slice 21 (describeGroup)
+
+- `client.describeGroup(group): Promise<DescribeGroupResponse>` — per-group detail over OpCode 0x15. Returns the group's name, current generation, subscription, and each member's assigned partitions. Pair with `listGroups` for operator-style observability.
+- `DescribeGroupRequest` / `DescribeGroupResponse` encode/decode. Request body is `group (u32-string)`; response is `name (u32-string) | generation (u32) | topicCount (u32) | topic (u32-string) * topicCount | memberCount (u32) | per member [memberID (u32-string), partitionCount (u32), per partition [topic (u32-string), partition (u32)]]`.
+- `MemberAssignment` type exported; partition tuples reuse the public `PartitionRef { topic, partition }` shape rather than introducing a second `Index`-named type.
+- Fixtures refreshed from the main repo (adds `DescribeGroupRequest` and `DescribeGroupResponse`).
+- Fixture-pinned conformance tests for both opcodes plus a Client-level mock-broker test seeding full per-member detail.
+
 ### Added — slice 20 (listGroups)
 
 - `client.listGroups(): Promise<readonly GroupSummary[]>` — operator-style discovery over OpCode 0x14. Returns every consumer group the manager knows about with its current generation, live member count, and subscription list. Order is unspecified.
