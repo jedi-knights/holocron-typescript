@@ -94,6 +94,7 @@ export type {
   ProduceRequest,
   ProduceResponse,
   TopicConfig,
+  UpdateTopicConfigRequest,
   WireHeader,
   WireRecord,
 } from "./wire.js";
@@ -131,6 +132,7 @@ export {
   decodeProduceBatchResponse,
   decodeProduceRequest,
   decodeProduceResponse,
+  decodeUpdateTopicConfigRequest,
   decodeWireRecord,
   encodeCommitRequest,
   encodeCreateTopicRequest,
@@ -163,6 +165,7 @@ export {
   encodeProduceBatchResponse,
   encodeProduceRequest,
   encodeProduceResponse,
+  encodeUpdateTopicConfigRequest,
   encodeWireRecord,
   MAX_FRAME_BYTES,
   NoOffset,

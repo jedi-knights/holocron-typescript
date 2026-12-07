@@ -54,6 +54,7 @@ import {
   encodeMetadataRequest,
   encodeProduceBatchRequest,
   encodeProduceRequest,
+  encodeUpdateTopicConfigRequest,
   readStatus,
 } from "./wire.js";
 
@@ -682,6 +683,25 @@ export class Client {
   async deleteTopic(name: string): Promise<void> {
     const body = encodeDeleteTopicRequest({ name });
     const resp = await this.call({ op: OpCode.DeleteTopic, body });
+    readStatus(resp.body);
+  }
+
+  /**
+   * Change a topic's retention and segment-size settings without
+   * recreating it. `partitionCount` is intentionally not modifiable —
+   * the broker would break per-partition ordering invariants for
+   * already-produced records if it changed. Pass `retentionMs: 0n`
+   * or `segmentBytes: 0n` to revert that knob to the broker's
+   * default. Throws the mapped typed exception on an unknown topic
+   * or principal-scoped failures.
+   */
+  async updateTopicConfig(spec: {
+    name: string;
+    retentionMs: bigint;
+    segmentBytes: bigint;
+  }): Promise<void> {
+    const body = encodeUpdateTopicConfigRequest(spec);
+    const resp = await this.call({ op: OpCode.UpdateTopicConfig, body });
     readStatus(resp.body);
   }
 

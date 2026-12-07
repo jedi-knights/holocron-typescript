@@ -1237,6 +1237,45 @@ export function decodeListGroupsResponse(body: Uint8Array): ListGroupsResponse {
 }
 
 // ----------------------------------------------------------------------------
+// UpdateTopicConfigRequest
+// ----------------------------------------------------------------------------
+
+/**
+ * Change a topic's retention and segment-size settings without
+ * recreating it. `partitionCount` is NOT modifiable here —
+ * changing it would break per-partition ordering invariants for
+ * already-produced records.
+ *
+ * Body layout:
+ *   name(u32-string) | retentionMs(i64) | segmentBytes(i64)
+ *
+ * `retentionMs = 0n` means "revert to the broker's default
+ * retention"; `segmentBytes = 0n` means "revert to the broker's
+ * default segment size". Response is a bare Status byte.
+ */
+export interface UpdateTopicConfigRequest {
+  readonly name: string;
+  readonly retentionMs: bigint;
+  readonly segmentBytes: bigint;
+}
+
+export function encodeUpdateTopicConfigRequest(req: UpdateTopicConfigRequest): Uint8Array {
+  const w = new Writer();
+  w.writeLongString(req.name);
+  w.writeInt64(req.retentionMs);
+  w.writeInt64(req.segmentBytes);
+  return w.toBytes();
+}
+
+export function decodeUpdateTopicConfigRequest(body: Uint8Array): UpdateTopicConfigRequest {
+  const r = new Reader(body);
+  const name = r.readLongString();
+  const retentionMs = r.readInt64();
+  const segmentBytes = r.readInt64();
+  return { name, retentionMs, segmentBytes };
+}
+
+// ----------------------------------------------------------------------------
 // DeleteTopicRequest
 // ----------------------------------------------------------------------------
 
